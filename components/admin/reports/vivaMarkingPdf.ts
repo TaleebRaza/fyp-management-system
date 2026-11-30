@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb, type PDFPage } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFRef, StandardFonts, rgb, type PDFPage } from 'pdf-lib';
 
 import { VIVA_GRADE_SCALE } from '../../../lib/viva';
 import type { VivaPanelDto } from '../../../lib/vivaPanelAdmin';
@@ -40,6 +40,8 @@ export async function createVivaMarkingPdf(
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const form = pdf.getForm();
   const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  let pageNumber = 0;
+  let gradeAppearances: PDFDict | undefined;
 
   for (const [id, sessions] of byExaminer) {
     const examiner = examinersById.get(id);
@@ -58,6 +60,7 @@ export async function createVivaMarkingPdf(
       const height = Math.max(68, 12 + (title.length + details.length) * 10);
       if (!page || rows === 10 || y - height < MARGIN) {
         page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        pageNumber += 1;
         page.drawText('Viva marking sheet', { x: MARGIN, y: 793, font: bold, size: 19 });
         y = 771;
         for (const label of [`Supervisor: ${examinerLabel}`, `Round: ${roundName}`]) {
@@ -68,7 +71,7 @@ export async function createVivaMarkingPdf(
         }
         y -= 6;
         rows = 0;
-        page.drawText(`Page ${pdf.getPageCount()}`, { x: MARGIN, y: 19, font: regular, size: 8 });
+        page.drawText(`Page ${pageNumber}`, { x: MARGIN, y: 19, font: regular, size: 8 });
       }
 
       for (const [lineIndex, line] of title.entries()) {
@@ -78,9 +81,10 @@ export async function createVivaMarkingPdf(
         page.drawText(line, { x: MARGIN, y: y - (title.length + lineIndex) * 10, font: regular, size: 8 });
       }
 
-      const fieldName = `Supervisor ${id} session ${index + 1}`;
+      // pdf-lib checks sibling names on every insert, so keep fields grouped by page.
+      const fieldName = `Supervisor ${id}.Page ${pageNumber}.Session ${index + 1}`;
       page.drawText('Remarks', { x: MARKING_X, y, font: bold, size: 8 });
-      const remarks = form.createTextField(`${fieldName} remarks`);
+      const remarks = form.createTextField(`${fieldName}.Remarks`);
       remarks.enableMultiline();
       remarks.addToPage(page, {
         x: MARKING_X, y: y - 34, width: PAGE_WIDTH - MARGIN - MARKING_X, height: 29,
@@ -90,9 +94,24 @@ export async function createVivaMarkingPdf(
       page.drawText('Grade (tick one)', { x: MARKING_X, y: y - 51, font: bold, size: 8 });
       for (const [gradeIndex, { grade }] of VIVA_GRADE_SCALE.entries()) {
         const x = MARKING_X + 64 + gradeIndex * 29;
-        form.createCheckBox(`${fieldName} grade ${grade}`).addToPage(page, {
+        const checkbox = form.createCheckBox(`${fieldName}.Grade ${grade}`);
+        checkbox.addToPage(page, {
           x, y: y - 53, width: 9, height: 9, borderColor: BORDER, borderWidth: 0.7,
         });
+        // Identical boxes can share their checked and unchecked graphics.
+        const widget = checkbox.acroField.getWidgets()[0];
+        const appearance = widget.AP();
+        if (gradeAppearances && appearance) {
+          widget.setAppearances(gradeAppearances);
+          for (const state of appearance.values()) {
+            if (!(state instanceof PDFDict)) continue;
+            for (const drawing of state.values()) {
+              if (drawing instanceof PDFRef) pdf.context.delete(drawing);
+            }
+          }
+        } else {
+          gradeAppearances = appearance;
+        }
         page.drawText(grade, { x: x + 12, y: y - 51, font: regular, size: 8 });
       }
 
@@ -101,5 +120,6 @@ export async function createVivaMarkingPdf(
     }
   }
 
-  return new Blob([new Uint8Array(await pdf.save()).buffer], { type: 'application/pdf' });
+  const bytes = await pdf.save({ objectsPerTick: 1000 });
+  return new Blob([new Uint8Array(bytes).buffer], { type: 'application/pdf' });
 }
