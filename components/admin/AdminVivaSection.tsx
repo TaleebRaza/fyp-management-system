@@ -669,12 +669,16 @@ export default function AdminVivaSection() {
           round={selectedRound}
           teams={teams}
           panels={panels.filter((panel) => panel.roundId === selectedRound.id)}
+          examiners={examiners}
           schedules={schedules}
           isRoundSaving={isSaving}
-          onSaved={(savedSchedule) => setSchedules((current) => [
-            ...current.filter((schedule) => schedule.id !== savedSchedule.id),
-            savedSchedule,
-          ].sort((first, second) => first.scheduledAt.localeCompare(second.scheduledAt)))}
+          onSaved={(savedSchedules) => {
+            const savedIds = new Set(savedSchedules.map(({ id }) => id));
+            setSchedules((current) => [
+              ...current.filter((schedule) => !savedIds.has(schedule.id)),
+              ...savedSchedules,
+            ].sort((first, second) => first.scheduledAt.localeCompare(second.scheduledAt)));
+          }}
           onConfirmed={(confirmedRound) => {
             setRounds((current) => current.map((round) => round.id === confirmedRound.id ? confirmedRound : round));
             setDraft(toDraft(confirmedRound));

@@ -60,7 +60,7 @@ function toRgb(pdfLib: PdfLibModule, color: ColorName): RGB {
   return pdfLib.rgb(r / 255, g / 255, b / 255);
 }
 
-function wrapLine(font: PDFFont, text: string, maxWidth: number, size: number) {
+export function wrapLine(font: PDFFont, text: string, maxWidth: number, size: number) {
   const safeText = normalizePdfText(text);
   if (!safeText) return [''];
   const words = safeText.split(' ');

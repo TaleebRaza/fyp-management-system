@@ -171,13 +171,18 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.roundId !== 'string') {
       return NextResponse.json({ error: 'Choose a valid Viva round.' }, { status: 400 });
     }
+    const draft = body.schedules !== undefined || body.panelRooms !== undefined
+      ? parseVivaAutomaticScheduleSaveInput(body)
+      : null;
+    if (draft && !draft.success) return NextResponse.json({ error: draft.error }, { status: 400 });
+
     try {
-      const result = await confirmVivaRound(body.roundId, adminActor(currentUser));
+      const result = await confirmVivaRound(body.roundId, adminActor(currentUser), undefined, draft?.input);
       if (!result.success) {
         const status = result.reason === 'not-found' ? 404 : result.reason === 'concurrent-change' ? 409 : 400;
         return NextResponse.json({ error: result.error }, { status });
       }
-      return NextResponse.json({ round: result.round });
+      return NextResponse.json({ round: result.round, schedules: result.schedules });
     } catch (error) {
       console.error('Admin Viva round confirmation error:', error);
       return NextResponse.json({ error: 'Failed to confirm the Viva round.' }, { status: 500 });

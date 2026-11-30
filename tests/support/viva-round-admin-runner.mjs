@@ -19,7 +19,7 @@ const [
     parseVivaRoundInput,
     updateVivaRound,
   },
-  { getConfirmedVivaSchedulesForStudent },
+  { getConfirmedVivaSchedulesForStudent, parseVivaAutomaticScheduleSaveInput },
   { default: RegistrationPolicy },
   { getOrCreateRegistrationPolicy },
 ] = await Promise.all([
@@ -249,16 +249,32 @@ export async function runVivaRoundAdminIntegration(testDatabaseUri) {
       examinerIds: [supervisorOne._id, supervisorTwo._id],
       panelAdminId: supervisorOne._id,
     });
-    await VivaSession.create({
+    assert.equal((await confirmVivaRound(deletable.round.id, actor)).success, false);
+    const draft = parseVivaAutomaticScheduleSaveInput({
       roundId: deletable.round.id,
-      panelId: deletablePanel._id,
-      projectId: activeTeam._id,
-      scheduledAt: new Date('2026-10-10T09:00:00.000Z'),
-      vivaEndsAt: new Date('2026-10-10T09:30:00.000Z'),
+      panelRooms: [{ panelId: String(deletablePanel._id), locationLabel: 'Lab 3' }],
+      schedules: [{
+        panelId: String(deletablePanel._id),
+        projectId: String(activeTeam._id),
+        scheduledAt: '2026-10-10T09:00:00.000Z',
+        locationLabel: 'Lab 3',
+      }],
     });
-    const confirmedDeletable = await confirmVivaRound(deletable.round.id, actor);
+    assert.equal(draft.success, true, draft.error);
+    const rejected = await confirmVivaRound(deletable.round.id, actor, undefined, {
+      ...draft.input,
+      schedules: [{ ...draft.input.schedules[0], projectId: String(inactiveTeam._id) }],
+    });
+    assert.equal(rejected.success, false);
+    assert.equal((await VivaPanel.findById(deletablePanel._id).lean()).locationLabel, '');
+    assert.equal(await VivaSession.countDocuments({ roundId: deletable.round.id }), 0);
+    assert.equal((await VivaRound.findById(deletable.round.id).lean()).confirmedAt, null);
+    const confirmedDeletable = await confirmVivaRound(deletable.round.id, actor, undefined, draft.input);
     assert.equal(confirmedDeletable.success, true, confirmedDeletable.success ? '' : confirmedDeletable.error);
+    assert.equal(confirmedDeletable.schedules.length, 1);
+    assert.deepEqual(confirmedDeletable.round.heldProjectIds, []);
     const confirmedSession = await VivaSession.findOne({ roundId: deletable.round.id }).lean();
+    assert.equal(confirmedDeletable.schedules[0].id, String(confirmedSession._id));
     assert.equal(confirmedSession.roundSnapshot.name, 'Delete this scheduled Viva');
     assert.deepEqual(confirmedSession.projectSnapshot.members.map(({ userId }) => userId), [
       String(studentOne._id),

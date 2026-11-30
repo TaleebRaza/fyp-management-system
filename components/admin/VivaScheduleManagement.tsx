@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { CalendarCheck2, CalendarDays, Loader2, XCircle } from 'lucide-react';
+import { CalendarCheck2, CalendarDays, Download, Loader2, XCircle } from 'lucide-react';
 
 import type { VivaPanelDto } from '../../lib/vivaPanelAdmin';
-import type { VivaRoundDto, VivaTeamOption } from '../../lib/vivaRoundAdmin';
+import type { VivaExaminerOption, VivaRoundDto, VivaTeamOption } from '../../lib/vivaRoundAdmin';
 import type { VivaAutomaticSchedulePreview, VivaScheduleDto } from '../../lib/vivaScheduling';
 import { Badge, Button, DashboardPanel, SectionHeader, StyledInput, TextArea } from '../ui';
+import { downloadBlob } from './reports/downloadTextFile';
 
 type AvailabilityDraft = {
   startDate: string;
@@ -17,15 +18,16 @@ type AvailabilityDraft = {
   rooms: string;
 };
 
-type BusyAction = 'preview' | 'apply' | 'confirm' | 'cancel' | 'swap' | null;
+type BusyAction = 'preview' | 'apply' | 'confirm' | 'cancel' | 'swap' | 'download' | null;
 
 type VivaScheduleManagementProps = {
   round: VivaRoundDto;
   teams: VivaTeamOption[];
   panels: VivaPanelDto[];
+  examiners: VivaExaminerOption[];
   schedules: VivaScheduleDto[];
   isRoundSaving: boolean;
-  onSaved: (schedule: VivaScheduleDto) => void;
+  onSaved: (schedules: VivaScheduleDto[]) => void;
   onConfirmed: (round: VivaRoundDto) => void;
 };
 
@@ -187,6 +189,7 @@ export default function VivaScheduleManagement({
   round,
   teams,
   panels,
+  examiners,
   schedules,
   isRoundSaving,
   onSaved,
@@ -218,6 +221,7 @@ export default function VivaScheduleManagement({
     () => new Map(panels.map((panel, index) => [panel.id, index + 1])),
     [panels]
   );
+  const hasSchedule = roundSchedules.some((schedule) => schedule.phase !== 'cancelled');
   const disabled = Boolean(round.confirmedAt) || isRoundSaving || busy !== null;
 
   const updateAvailability = (field: Exclude<keyof AvailabilityDraft, 'rooms'>, value: string) => {
@@ -264,63 +268,56 @@ export default function VivaScheduleManagement({
     }
   };
 
-  const apply = async () => {
-    if (!draft?.scheduled.length) return;
+  const save = async (confirm: boolean) => {
+    const pendingDraft = draft?.scheduled.length ? draft : null;
+    if (!pendingDraft && !confirm) return;
 
-    setBusy('apply');
+    setBusy(confirm ? 'confirm' : 'apply');
     setError('');
+    setMessage('');
+    const fallback = confirm ? 'Unable to confirm this Viva round.' : 'Unable to save the Viva schedule draft.';
     try {
       const response = await fetch('/api/admin/viva', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'apply-automatic-schedule',
+          action: confirm ? 'confirm-round' : 'apply-automatic-schedule',
           roundId: round.id,
-          panelRooms: draft.panelRooms,
-          schedules: draft.scheduled.map(({ projectId, panelId, scheduledAt, locationLabel }) => ({
-            projectId,
-            panelId,
-            scheduledAt,
-            locationLabel,
-          })),
+          panelRooms: pendingDraft?.panelRooms,
+          schedules: pendingDraft?.scheduled,
         }),
       });
       const body: unknown = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(readError(body, 'Unable to save the Viva schedule draft.'));
+      if (!response.ok) throw new Error(readError(body, fallback));
 
-      const saved = isRecord(body) && Array.isArray(body.schedules)
-        ? body.schedules.map(readSchedule)
-        : null;
-      if (!saved?.every((schedule): schedule is VivaScheduleDto => Boolean(schedule))) {
-        throw new Error('Viva automatic schedule response was invalid.');
+      if (!isRecord(body) || !Array.isArray(body.schedules) || (confirm && !isRecord(body.round))) {
+        throw new Error('Viva schedule response was invalid.');
+      }
+      const saved = body.schedules.map(readSchedule);
+      if (!saved.every((schedule): schedule is VivaScheduleDto => Boolean(schedule))) {
+        throw new Error('Viva schedule response was invalid.');
       }
 
-      saved.forEach(onSaved);
+      if (saved.length) onSaved(saved);
+      if (confirm) onConfirmed(body.round as VivaRoundDto);
       setDraft(null);
-      setMessage(`${saved.length} Viva sessions scheduled.`);
+      setMessage(confirm ? 'Viva schedule confirmed.' : `${saved.length} Viva sessions scheduled.`);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to save Viva schedule draft.');
+      setError(requestError instanceof Error ? requestError.message : fallback);
     } finally {
       setBusy(null);
     }
   };
 
-  const confirm = async () => {
-    setBusy('confirm');
+  const downloadMarkingPdf = async () => {
+    setBusy('download');
     setError('');
     try {
-      const response = await fetch('/api/admin/viva', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'confirm-round', roundId: round.id }),
-      });
-      const body: unknown = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(readError(body, 'Unable to confirm this Viva round.'));
-      if (!isRecord(body) || !isRecord(body.round)) throw new Error('Viva confirmation response was invalid.');
-
-      onConfirmed(body.round as VivaRoundDto);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to confirm this Viva round.');
+      const { createVivaMarkingPdf } = await import('./reports/vivaMarkingPdf');
+      const pdf = await createVivaMarkingPdf(round.name, roundSchedules, panels, examiners, teamsById);
+      downloadBlob(pdf, 'viva-marking-sheets.pdf');
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'Unable to download the Viva marking sheets.');
     } finally {
       setBusy(null);
     }
@@ -348,7 +345,7 @@ export default function VivaScheduleManagement({
       const cancelled = isRecord(body) ? readSchedule(body.schedule) : null;
       if (!cancelled) throw new Error('Viva cancellation response was invalid.');
 
-      onSaved(cancelled);
+      onSaved([cancelled]);
       setCancellingId(null);
       setCancellationReason('');
     } catch (requestError) {
@@ -389,7 +386,7 @@ export default function VivaScheduleManagement({
       if (swapped.length !== 2 || !swapped.every((schedule): schedule is VivaScheduleDto => Boolean(schedule))) {
         throw new Error('Viva panel swap response was invalid.');
       }
-      swapped.forEach(onSaved);
+      onSaved(swapped);
       setMessage('Panel assignments swapped.');
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to swap the Viva panels.');
@@ -492,7 +489,7 @@ export default function VivaScheduleManagement({
               </div>
             )}
             <div className="flex justify-end">
-              <Button onClick={() => void apply()} disabled={disabled || draft.scheduled.length === 0}>
+              <Button onClick={() => void save(false)} disabled={disabled || draft.scheduled.length === 0}>
                 {busy === 'apply' ? <Loader2 className="animate-spin" size={16} /> : <CalendarDays size={16} />}
                 {busy === 'apply' ? 'Saving...' : 'Save schedule'}
               </Button>
@@ -502,7 +499,7 @@ export default function VivaScheduleManagement({
 
         {!round.confirmedAt && (
           <div className="mt-6 flex justify-end">
-            <Button variant="success" onClick={() => void confirm()} disabled={disabled}>
+            <Button variant="success" onClick={() => void save(true)} disabled={disabled || (!hasSchedule && !draft?.scheduled.length)}>
               {busy === 'confirm' ? <Loader2 className="animate-spin" size={16} /> : <CalendarCheck2 size={16} />}
               {busy === 'confirm' ? 'Confirming...' : 'Confirm schedule'}
             </Button>
@@ -524,7 +521,16 @@ export default function VivaScheduleManagement({
       </DashboardPanel>
 
       <DashboardPanel>
-        <SectionHeader title="Scheduled sessions" description="Drag one scheduled panel onto another team, or select it and use Swap here." />
+        <SectionHeader
+          title="Scheduled sessions"
+          description="Drag one scheduled panel onto another team, or select it and use Swap here."
+          action={hasSchedule && (
+            <Button variant="outline" onClick={() => void downloadMarkingPdf()} disabled={busy !== null}>
+              {busy === 'download' ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
+              {busy === 'download' ? 'Preparing PDF...' : 'Download marking PDF'}
+            </Button>
+          )}
+        />
         <div className="max-h-[38rem] overflow-auto rounded-xl border border-[var(--color-border)]">
           <table className="w-full text-left text-sm">
             <thead className="sticky top-0 bg-[var(--color-surface-muted)]">

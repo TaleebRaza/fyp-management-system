@@ -1326,9 +1326,10 @@ export async function previewAutomaticVivaSchedule(
 
 async function validateAutomaticScheduleBatch(
   input: VivaAutomaticScheduleSaveInput,
-  session: ClientSession
+  session: ClientSession,
+  roundToConfirm?: VivaRoundRecord
 ): Promise<{ success: true; contexts: ScheduleContext[] } | { success: false; error: string }> {
-  const round = await VivaRound.findById(input.roundId)
+  const round = roundToConfirm ?? await VivaRound.findById(input.roundId)
     .select('_id projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleRevision confirmedAt')
     .session(session)
     .lean<VivaRoundRecord | null>();
@@ -1538,64 +1539,82 @@ async function persistAutomaticPanelRooms(
   return null;
 }
 
+export class VivaAutomaticScheduleAbort extends Error {
+  constructor(readonly reason: 'invalid' | 'concurrent-change', message: string) {
+    super(message);
+  }
+}
+
+export async function saveAutomaticVivaSchedule(
+  input: VivaAutomaticScheduleSaveInput,
+  actor: VivaScheduleActor,
+  session: ClientSession,
+  roundToConfirm?: VivaRoundRecord
+): Promise<VivaScheduleDto[]> {
+  const panelRoomError = await persistAutomaticPanelRooms(input, session);
+  if (panelRoomError) throw new VivaAutomaticScheduleAbort('invalid', panelRoomError);
+
+  const validation = await validateAutomaticScheduleBatch(input, session, roundToConfirm);
+  if (!validation.success) throw new VivaAutomaticScheduleAbort('invalid', validation.error);
+
+  // Draft confirmation updates the same schedule revision in this transaction.
+  if (!roundToConfirm && !await reserveScheduleChange(validation.contexts[0], session)) {
+    throw new VivaAutomaticScheduleAbort(
+      'concurrent-change',
+      'Another administrator changed this schedule. Generate a fresh draft before saving.'
+    );
+  }
+
+  const savedSessions = await VivaSession.insertMany(
+    input.schedules.map((scheduleInput, index) => ({
+      roundId: input.roundId,
+      panelId: scheduleInput.panelId,
+      projectId: scheduleInput.projectId,
+      scheduledAt: scheduleInput.scheduledAt,
+      vivaEndsAt: validation.contexts[index].vivaEndsAt,
+      locationLabel: scheduleInput.locationLabel,
+    })),
+    { session, ordered: true }
+  ).catch((error: unknown) => {
+    if (isDuplicateKeyError(error)) {
+      throw new VivaAutomaticScheduleAbort(
+        'concurrent-change',
+        'A team was scheduled by another administrator. Generate a fresh draft before saving.'
+      );
+    }
+    throw error;
+  });
+  await VivaAuditEvent.insertMany(
+    savedSessions.map((vivaSession) => ({
+      roundId: input.roundId,
+      sessionId: String(vivaSession._id),
+      event: 'session-scheduled',
+      actorId: actor.id,
+      actorRole: 'admin',
+      actorName: actor.name,
+      actorRollNo: actor.rollNo,
+    })),
+    { session, ordered: true }
+  );
+  const schedules = savedSessions.map((vivaSession) => {
+    const schedule = toScheduleDto(vivaSession.toObject());
+    if (!schedule) throw new Error('Automatic Viva schedule could not be serialized.');
+    return schedule;
+  });
+
+  return schedules;
+}
+
 export async function applyAutomaticVivaSchedule(
   input: VivaAutomaticScheduleSaveInput,
   actor: VivaScheduleActor
 ): Promise<VivaAutomaticScheduleSaveResult> {
   try {
-    return await withVivaTransaction(async (session) => {
-      const panelRoomError = await persistAutomaticPanelRooms(input, session);
-      if (panelRoomError) return { success: false, reason: 'invalid', error: panelRoomError };
-
-      const validation = await validateAutomaticScheduleBatch(input, session);
-      if (!validation.success) return { success: false, reason: 'invalid', error: validation.error };
-
-      if (!await reserveScheduleChange(validation.contexts[0], session)) {
-        return {
-          success: false,
-          reason: 'concurrent-change',
-          error: 'Another administrator changed this schedule. Generate a fresh draft before saving.',
-        };
-      }
-
-      const savedSessions = await VivaSession.insertMany(
-        input.schedules.map((scheduleInput, index) => ({
-          roundId: input.roundId,
-          panelId: scheduleInput.panelId,
-          projectId: scheduleInput.projectId,
-          scheduledAt: scheduleInput.scheduledAt,
-          vivaEndsAt: validation.contexts[index].vivaEndsAt,
-          locationLabel: scheduleInput.locationLabel,
-        })),
-        { session, ordered: true }
-      );
-      await VivaAuditEvent.insertMany(
-        savedSessions.map((vivaSession) => ({
-          roundId: input.roundId,
-          sessionId: String(vivaSession._id),
-          event: 'session-scheduled',
-          actorId: actor.id,
-          actorRole: 'admin',
-          actorName: actor.name,
-          actorRollNo: actor.rollNo,
-        })),
-        { session, ordered: true }
-      );
-      const schedules = savedSessions.map((vivaSession) => {
-        const schedule = toScheduleDto(vivaSession.toObject());
-        if (!schedule) throw new Error('Automatic Viva schedule could not be serialized.');
-        return schedule;
-      });
-
-      return { success: true, schedules };
-    });
+    const schedules = await withVivaTransaction((session) => saveAutomaticVivaSchedule(input, actor, session));
+    return { success: true, schedules };
   } catch (error) {
-    if (isDuplicateKeyError(error)) {
-      return {
-        success: false,
-        reason: 'concurrent-change',
-        error: 'A team was scheduled by another administrator. Generate a fresh draft before saving.',
-      };
+    if (error instanceof VivaAutomaticScheduleAbort) {
+      return { success: false, reason: error.reason, error: error.message };
     }
     throw error;
   }

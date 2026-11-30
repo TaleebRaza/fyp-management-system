@@ -15,7 +15,13 @@ import {
 } from './storageProtocol';
 import { normalizeStorageKey } from './storageValidation';
 import { getVivaPanels, type VivaPanelDto, validateVivaPanelsForRound } from './vivaPanelAdmin';
-import { getVivaSchedules, type VivaScheduleDto } from './vivaScheduling';
+import {
+  getVivaSchedules,
+  saveAutomaticVivaSchedule,
+  VivaAutomaticScheduleAbort,
+  type VivaAutomaticScheduleSaveInput,
+  type VivaScheduleDto,
+} from './vivaScheduling';
 import {
   type VivaConfiguration,
   validateVivaConfiguration,
@@ -134,7 +140,7 @@ export type VivaRoundDeleteResult =
     };
 
 export type VivaRoundConfirmationResult =
-  | { success: true; round: VivaRoundDto }
+  | { success: true; round: VivaRoundDto; schedules: VivaScheduleDto[] }
   | { success: false; reason: 'invalid' | 'not-found' | 'confirmed' | 'concurrent-change'; error: string };
 
 function readRequiredText(value: unknown, maximumLength: number): string | null {
@@ -553,68 +559,82 @@ export async function updateVivaRound(
 export async function confirmVivaRound(
   roundId: string,
   actor: VivaRoundActor,
-  confirmedAt = new Date()
+  confirmedAt = new Date(),
+  draft?: VivaAutomaticScheduleSaveInput
 ): Promise<VivaRoundConfirmationResult> {
-  if (!mongoose.Types.ObjectId.isValid(roundId) || !(confirmedAt instanceof Date) || !Number.isFinite(confirmedAt.getTime())) {
+  if (!mongoose.Types.ObjectId.isValid(roundId) || (draft && draft.roundId !== roundId) || !(confirmedAt instanceof Date) || !Number.isFinite(confirmedAt.getTime())) {
     return { success: false, reason: 'invalid', error: 'Invalid Viva round confirmation.' };
   }
 
-  return withVivaTransaction(async (session) => {
-    const round = await VivaRound.findById(roundId)
-      .select('_id name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds confirmedAt scheduleRevision')
-      .session(session)
-      .lean<VivaRoundRecord | null>();
-    if (!round) return { success: false, reason: 'not-found', error: 'This Viva round no longer exists.' };
-    if (round.confirmedAt) return { success: false, reason: 'confirmed', error: 'This Viva round is already confirmed.' };
+  try {
+    return await withVivaTransaction(async (session): Promise<VivaRoundConfirmationResult> => {
+      const round = await VivaRound.findById(roundId)
+        .select('_id name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds confirmedAt scheduleRevision')
+        .session(session)
+        .lean<VivaRoundRecord | null>();
+      if (!round) return { success: false, reason: 'not-found', error: 'This Viva round no longer exists.' };
+      if (round.confirmedAt) return { success: false, reason: 'confirmed', error: 'This Viva round is already confirmed.' };
 
-    const projectIds = asStringList(round.projectIds);
-    const scheduledSessions = await VivaSession.find({
-      roundId,
-      projectId: { $in: projectIds },
-      cancelledAt: null,
-      scheduledAt: { $type: 'date' },
-    })
-      .select('_id projectId panelId')
-      .session(session)
-      .lean<ScheduledSessionRecord[]>();
-    const scheduledProjectIds = new Set(scheduledSessions.map((vivaSession) => String(vivaSession.projectId)));
-    const heldProjectIds = projectIds.filter((projectId) => !scheduledProjectIds.has(projectId));
-    const scheduleRevision = typeof round.scheduleRevision === 'number' && Number.isSafeInteger(round.scheduleRevision)
-      ? round.scheduleRevision
-      : 0;
-    const revisionFilter = scheduleRevision === 0
-      ? { $or: [{ scheduleRevision: 0 }, { scheduleRevision: { $exists: false } }] }
-      : { scheduleRevision };
-    if (!await snapshotConfirmedSessions(round, scheduledSessions, session)) {
-      return {
-        success: false,
-        reason: 'invalid',
-        error: 'One or more scheduled Viva teams or panels are incomplete. Fix them before confirming.',
-      };
-    }
-    const confirmedRound = await VivaRound.findOneAndUpdate(
-      { _id: roundId, confirmedAt: null, ...revisionFilter },
-      { $set: { confirmedAt, heldProjectIds }, $inc: { scheduleRevision: 1 } },
-      { returnDocument: 'after', runValidators: true, session }
-    ).lean<VivaRoundRecord | null>();
-    if (!confirmedRound) {
-      return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before confirming.' };
-    }
-
-    await recordVivaAuditEvent(
-      {
+      const schedules = draft ? await saveAutomaticVivaSchedule(draft, actor, session, round) : [];
+      const projectIds = asStringList(round.projectIds);
+      const scheduledSessions = await VivaSession.find({
         roundId,
-        event: 'round-confirmed',
-        actorId: actor.id,
-        actorRole: 'admin',
-        actorName: actor.name,
-        actorRollNo: actor.rollNo,
-        occurredAt: confirmedAt,
-      },
-      session
-    );
-    return { success: true, round: serializeVivaRound(confirmedRound) };
-  });
+        projectId: { $in: projectIds },
+        cancelledAt: null,
+        scheduledAt: { $type: 'date' },
+      })
+        .select('_id projectId panelId')
+        .session(session)
+        .lean<ScheduledSessionRecord[]>();
+      if (scheduledSessions.length === 0) {
+        throw new VivaAutomaticScheduleAbort('invalid', 'Schedule at least one Viva session before confirming.');
+      }
+      const scheduledProjectIds = new Set(scheduledSessions.map((vivaSession) => String(vivaSession.projectId)));
+      const heldProjectIds = projectIds.filter((projectId) => !scheduledProjectIds.has(projectId));
+      const scheduleRevision = typeof round.scheduleRevision === 'number' && Number.isSafeInteger(round.scheduleRevision)
+        ? round.scheduleRevision
+        : 0;
+      const revisionFilter = scheduleRevision === 0
+        ? { $or: [{ scheduleRevision: 0 }, { scheduleRevision: { $exists: false } }] }
+        : { scheduleRevision };
+      if (!await snapshotConfirmedSessions(round, scheduledSessions, session)) {
+        throw new VivaAutomaticScheduleAbort(
+          'invalid',
+          'One or more scheduled Viva teams or panels are incomplete. Fix them before confirming.'
+        );
+      }
+      const confirmedRound = await VivaRound.findOneAndUpdate(
+        { _id: roundId, confirmedAt: null, ...revisionFilter },
+        { $set: { confirmedAt, heldProjectIds }, $inc: { scheduleRevision: 1 } },
+        { returnDocument: 'after', runValidators: true, session }
+      ).lean<VivaRoundRecord | null>();
+      if (!confirmedRound) {
+        throw new VivaAutomaticScheduleAbort(
+          'concurrent-change',
+          'Another administrator changed this schedule. Reload before confirming.'
+        );
+      }
+
+      await recordVivaAuditEvent(
+        {
+          roundId,
+          event: 'round-confirmed',
+          actorId: actor.id,
+          actorRole: 'admin',
+          actorName: actor.name,
+          actorRollNo: actor.rollNo,
+          occurredAt: confirmedAt,
+        },
+        session
+      );
+      return { success: true, round: serializeVivaRound(confirmedRound), schedules };
+    });
+  } catch (error) {
+    if (error instanceof VivaAutomaticScheduleAbort) {
+      return { success: false, reason: error.reason, error: error.message };
+    }
+    throw error;
+  }
 }
 
 export async function deleteVivaRound(roundId: string): Promise<VivaRoundDeleteResult> {

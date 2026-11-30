@@ -44,7 +44,10 @@ test('Viva has focused admin and student workspaces', async () => {
   }
   assert.doesNotMatch(adminViva, /activeWorkspaceSection === 'results'/);
   assert.doesNotMatch(adminViva, /VivaResultPublication/);
-  assert.match(scheduleManagement, /panelRooms: draft\.panelRooms/);
+  assert.match(scheduleManagement, /action: confirm \? 'confirm-round' : 'apply-automatic-schedule'/);
+  assert.match(scheduleManagement, /panelRooms: pendingDraft\?\.panelRooms/);
+  assert.match(scheduleManagement, /schedules: pendingDraft\?\.scheduled/);
+  assert.match(scheduleManagement, /Download marking PDF/);
   assert.match(scheduleManagement, /View held teams/);
   assert.match(scheduleManagement, /Confirm schedule/);
 });
