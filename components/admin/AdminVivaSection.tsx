@@ -555,7 +555,7 @@ export default function AdminVivaSection() {
           </fieldset>
         </DashboardPanel>
 
-        <div className="grid items-start gap-6 xl:grid-cols-2">
+        <div className="grid gap-6 xl:grid-cols-2">
           <SelectionPanel
             title="Participating Teams"
             description="Choose the project teams included in this Viva round."
