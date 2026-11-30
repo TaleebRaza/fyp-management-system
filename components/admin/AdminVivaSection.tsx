@@ -555,7 +555,7 @@ export default function AdminVivaSection() {
           </fieldset>
         </DashboardPanel>
 
-        <div className="grid gap-6 xl:grid-cols-2">
+        <div className="grid items-start gap-6 xl:grid-cols-2">
           <SelectionPanel
             title="Participating Teams"
             description="Choose the project teams included in this Viva round."
@@ -672,12 +672,19 @@ export default function AdminVivaSection() {
           examiners={examiners}
           schedules={schedules}
           isRoundSaving={isSaving}
-          onSaved={(savedSchedules) => {
+          onSaved={(savedSchedules, panelRooms) => {
             const savedIds = new Set(savedSchedules.map(({ id }) => id));
             setSchedules((current) => [
               ...current.filter((schedule) => !savedIds.has(schedule.id)),
               ...savedSchedules,
             ].sort((first, second) => first.scheduledAt.localeCompare(second.scheduledAt)));
+            if (panelRooms) {
+              const roomsByPanelId = new Map(panelRooms.map(({ panelId, locationLabel }) => [panelId, locationLabel]));
+              setPanels((current) => current.map((panel) => {
+                const locationLabel = roomsByPanelId.get(panel.id);
+                return locationLabel ? { ...panel, locationLabel } : panel;
+              }));
+            }
           }}
           onConfirmed={(confirmedRound) => {
             setRounds((current) => current.map((round) => round.id === confirmedRound.id ? confirmedRound : round));

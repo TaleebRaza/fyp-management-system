@@ -186,10 +186,10 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
       { name: 'Supervisor Four', email: 'auto.supervisor.four@example.test', rollNo: 'E26-0104', password: 'not-a-real-password', role: 'supervisor' },
       { name: 'Supervisor Five', email: 'auto.supervisor.five@example.test', rollNo: 'E26-0105', password: 'not-a-real-password', role: 'supervisor' },
       { name: 'Supervisor Six', email: 'auto.supervisor.six@example.test', rollNo: 'E26-0106', password: 'not-a-real-password', role: 'supervisor' },
-      { name: 'Student One', email: 'auto.student.one@example.test', rollNo: 'F26-0101', password: 'not-a-real-password', role: 'student' },
-      { name: 'Student Two', email: 'auto.student.two@example.test', rollNo: 'F26-0102', password: 'not-a-real-password', role: 'student' },
-      { name: 'Student Three', email: 'auto.student.three@example.test', rollNo: 'F26-0103', password: 'not-a-real-password', role: 'student' },
-      { name: 'Student Four', email: 'auto.student.four@example.test', rollNo: 'F26-0104', password: 'not-a-real-password', role: 'student' },
+      { name: 'Student One', email: 'auto.student.one@example.test', rollNo: 'F26-0101', password: 'not-a-real-password', role: 'student', program: 'BSCS' },
+      { name: 'Student Two', email: 'auto.student.two@example.test', rollNo: 'F26-0102', password: 'not-a-real-password', role: 'student', program: 'BSCS' },
+      { name: 'Student Three', email: 'auto.student.three@example.test', rollNo: 'F26-0103', password: 'not-a-real-password', role: 'student', program: 'BSCS' },
+      { name: 'Student Four', email: 'auto.student.four@example.test', rollNo: 'F26-0104', password: 'not-a-real-password', role: 'student', program: 'BSAI' },
       { name: 'Student Five', email: 'auto.student.five@example.test', rollNo: 'F26-0105', password: 'not-a-real-password', role: 'student' },
       { name: 'Student Six', email: 'auto.student.six@example.test', rollNo: 'F26-0106', password: 'not-a-real-password', role: 'student' },
     ]);
@@ -264,6 +264,57 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
     });
     assert.equal(overlappingWindowPreview.success, false);
     assert.match(overlappingWindowPreview.error, /same availability window/);
+
+    const reservedRoom = {
+      startsAt: new Date('2026-11-10T09:00:00.000Z'),
+      endsAt: new Date('2026-11-10T10:30:00.000Z'),
+      locationLabel: 'lab 3',
+      panelCount: 1,
+      programs: ['BSCS'],
+    };
+    const overflowRoom = {
+      startsAt: reservedRoom.startsAt,
+      endsAt: reservedRoom.endsAt,
+      locationLabel: 'Lab 4',
+      panelCount: 1,
+      panelIds: [String(secondPanel._id)],
+    };
+    const configuredInput = { roundId: String(round._id), availability: [reservedRoom, overflowRoom] };
+    const configured = await previewAutomaticVivaSchedule(configuredInput);
+    assert.equal(configured.success, true, configured.error);
+    assert.deepEqual(configured.draft.panelRooms, [
+      { panelId: String(firstPanel._id), locationLabel: 'Lab 3' },
+      { panelId: String(secondPanel._id), locationLabel: 'Lab 4' },
+    ]);
+    const csIds = [alpha, beta, gamma].map((project) => String(project._id));
+    const reserved = configured.draft.scheduled.filter((entry) => entry.locationLabel === 'Lab 3');
+    assert.equal(reserved.length, 2);
+    assert.ok(reserved.every((entry) => csIds.includes(entry.projectId)));
+    assert.ok(configured.draft.scheduled.some((entry) => entry.locationLabel === 'Lab 4' && csIds.includes(entry.projectId)));
+    assertPreviewHasNoResourceConflicts(
+      configured.draft,
+      new Map([firstPanel, secondPanel].map((panel) => [String(panel._id), panel])),
+      new Map([alpha, beta, gamma, delta, echo].map((project) => [String(project._id), project]))
+    );
+
+    assert.ok(configured.draft.scheduled.some((entry) => entry.locationLabel === 'Lab 4' && entry.projectId === String(delta._id)));
+
+    const moveFixedPanel = await previewAutomaticVivaSchedule({
+      ...configuredInput,
+      availability: [reservedRoom, { ...overflowRoom, panelIds: [String(firstPanel._id)] }],
+    });
+    assert.equal(moveFixedPanel.success, false);
+    assert.match(moveFixedPanel.error, /already fixed/);
+
+    const exactCounts = await previewAutomaticVivaSchedule({
+      ...configuredInput,
+      availability: [{ ...reservedRoom, panelCount: 2 }, { ...overflowRoom, panelCount: 0, panelIds: [] }],
+    });
+    assert.equal(exactCounts.success, true, exactCounts.error);
+    assert.equal(exactCounts.draft.panelRooms.length, 2);
+    assert.ok(exactCounts.draft.panelRooms.every((entry) => entry.locationLabel.toLowerCase() === 'lab 3'));
+    assert.ok(exactCounts.draft.scheduled.every((entry) => csIds.includes(entry.projectId)));
+
 
     const previewInput = availability(
       String(round._id),

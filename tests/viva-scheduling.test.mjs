@@ -113,3 +113,34 @@ test('requires one fixed room for every automatically scheduled panel', () => {
     { panelId: secondPanelId, locationLabel: 'Lab 3' },
   ]);
 });
+
+test('validates automatic room counts, programs, and unique explicit panel assignments', () => {
+  const panelId = '507f191e810c19729de860eb';
+  const room = {
+    startsAt: '2026-10-10T09:00:00.000Z',
+    endsAt: '2026-10-10T11:00:00.000Z',
+    locationLabel: 'Lab 3',
+    panelCount: 2,
+    panelIds: [panelId],
+    programs: ['BSCS', 'BSAI'],
+  };
+  const parse = (...availability) => parseVivaAutomaticScheduleInput({
+    roundId: '507f191e810c19729de860ea',
+    availability,
+  });
+
+  const valid = parse(room);
+  assert.equal(valid.success, true);
+  assert.deepEqual(valid.input.availability[0].programs, ['BSCS', 'BSAI']);
+  assert.deepEqual(valid.input.availability[0].panelIds, [panelId]);
+  assert.equal(valid.input.availability[0].panelCount, 2);
+  for (const invalid of [
+    { panelCount: 0 },
+    { panelCount: 1.5 },
+    { programs: [{ $ne: null }] },
+    { panelIds: ['invalid'] },
+  ]) {
+    assert.equal(parse({ ...room, ...invalid }).success, false);
+  }
+  assert.equal(parse(room, { ...room, locationLabel: 'Lab 4' }).success, false);
+});

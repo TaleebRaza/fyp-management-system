@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from 'mongoose';
 
+import { PROGRAM_MAP } from '../config/appSettings';
 import Project from '../models/Project';
 import User from '../models/User';
 import VivaAuditEvent from '../models/VivaAuditEvent';
@@ -69,6 +70,9 @@ export type VivaScheduleAvailabilityInput = {
   startsAt: Date;
   endsAt: Date;
   locationLabel: string;
+  panelCount?: number;
+  panelIds?: string[];
+  programs?: string[];
 };
 
 export type VivaAutomaticScheduleInput = {
@@ -148,7 +152,7 @@ type ProjectRecord = {
   members?: unknown;
 };
 
-type UserRecord = { _id: unknown; role?: unknown; name?: unknown; rollNo?: unknown };
+type UserRecord = { _id: unknown; role?: unknown; name?: unknown; rollNo?: unknown; program?: unknown };
 
 type VivaSessionRecord = {
   _id: unknown;
@@ -197,6 +201,7 @@ type AutomaticSchedulePanel = {
 type AutomaticScheduleProject = {
   id: string;
   memberIds: string[];
+  program: string;
 };
 
 type AutomaticScheduleSlot = {
@@ -374,19 +379,47 @@ export function parseVivaAutomaticScheduleInput(value: unknown):
     return { success: false, error: 'Provide between 1 and 32 Viva availability windows.' };
   }
 
-  const availability = value.availability.flatMap((window) => {
-    if (!isRecord(window)) return [];
-
+  const assignedPanelIds = new Set<string>();
+  const availability: VivaScheduleAvailabilityInput[] = [];
+  for (const window of value.availability) {
+    if (!isRecord(window)) return { success: false, error: 'Invalid Viva room details.' };
     const startsAt = asScheduledAt(window.startsAt);
     const endsAt = asScheduledAt(window.endsAt);
     const locationLabel = asLocationLabel(window.locationLabel);
-    return startsAt && endsAt && startsAt < endsAt && locationLabel
-      ? [{ startsAt, endsAt, locationLabel }]
-      : [];
-  }).sort((first, second) => first.startsAt.getTime() - second.startsAt.getTime());
-  if (availability.length !== value.availability.length) {
-    return { success: false, error: 'Each Viva availability window needs valid start and end times.' };
+    if (!startsAt || !endsAt || startsAt >= endsAt || !locationLabel) {
+      return { success: false, error: 'Each Viva availability window needs valid start and end times.' };
+    }
+    const { panelCount, panelIds = [], programs = [] } = window;
+    if (
+      (panelCount !== undefined && (typeof panelCount !== 'number' || !Number.isSafeInteger(panelCount) || panelCount < 0))
+      || !Array.isArray(panelIds)
+      || panelIds.length > MAX_AUTOMATIC_SCHEDULE_ENTRIES
+      || (panelCount !== undefined && panelIds.length > panelCount)
+      || !Array.isArray(programs)
+      || programs.length > Object.keys(PROGRAM_MAP).length
+      || !programs.every((program) => typeof program === 'string' && Object.hasOwn(PROGRAM_MAP, program))
+    ) {
+      return { success: false, error: 'Each Viva room needs a valid panel count and program selection.' };
+    }
+    const selectedPanelIds: string[] = [];
+    for (const id of panelIds) {
+      const panelId = asObjectId(id)?.toLowerCase();
+      if (!panelId || assignedPanelIds.has(panelId)) {
+        return { success: false, error: 'Each selected Viva panel must be valid and assigned to only one room.' };
+      }
+      assignedPanelIds.add(panelId);
+      selectedPanelIds.push(panelId);
+    }
+    availability.push({
+      startsAt,
+      endsAt,
+      locationLabel,
+      panelCount,
+      panelIds: selectedPanelIds,
+      programs: [...new Set<string>(programs)],
+    });
   }
+
   if (new Set(availability.map((window) => roomKey(window.locationLabel))).size !== availability.length) {
     return { success: false, error: 'Each Viva room must be listed once.' };
   }
@@ -1132,7 +1165,7 @@ function shuffled<T>(values: readonly T[]): T[] {
 
 async function previewPanelRooms(
   panels: readonly AutomaticSchedulePanel[],
-  rooms: readonly string[]
+  rooms: readonly VivaScheduleAvailabilityInput[]
 ): Promise<{ success: true; panelRooms: VivaAutomaticSchedulePreview['panelRooms'] } | { success: false; error: string }> {
   const sessions = await VivaSession.find({
     panelId: { $in: panels.map((panel) => panel.id) },
@@ -1149,7 +1182,6 @@ async function previewPanelRooms(
   }
 
   const panelRooms = new Map<string, string>();
-  const panelsNeedingRooms: AutomaticSchedulePanel[] = [];
   for (const panel of panels) {
     const currentRoom = asLocationLabel(panel.locationLabel);
     const historicalRooms = [...new Map(
@@ -1169,17 +1201,46 @@ async function previewPanelRooms(
     }
     const fixedRoom = currentRoom || historicalRooms[0];
     if (fixedRoom) panelRooms.set(panel.id, fixedRoom);
-    else panelsNeedingRooms.push(panel);
   }
 
-  const shuffledRooms = shuffled(rooms);
-  for (const [index, panel] of shuffled(panelsNeedingRooms).entries()) {
-    panelRooms.set(panel.id, shuffledRooms[index % shuffledRooms.length]);
+  const validPanelIds = new Set(panels.map((panel) => panel.id));
+  for (const { locationLabel, panelIds = [] } of rooms) {
+    for (const panelId of panelIds) {
+      if (!validPanelIds.has(panelId)) {
+        return { success: false, error: 'A selected panel is unavailable for this Viva round.' };
+      }
+      const fixedRoom = panelRooms.get(panelId);
+      if (fixedRoom && roomKey(fixedRoom) !== roomKey(locationLabel)) {
+        return { success: false, error: 'A selected panel room is already fixed and cannot be changed.' };
+      }
+      if (!fixedRoom) panelRooms.set(panelId, locationLabel);
+    }
+  }
+
+  const remainingPanels = shuffled(panels.filter((panel) => !panelRooms.has(panel.id)));
+  for (const { locationLabel, panelCount } of rooms) {
+    if (panelCount === undefined) continue;
+    const assigned = [...panelRooms.values()].filter((room) => roomKey(room) === roomKey(locationLabel)).length;
+    const needed = panelCount - assigned;
+    if (needed < 0 || needed > remainingPanels.length) {
+      return { success: false, error: `${locationLabel} cannot fit that panel count. Check the selected, fixed, and available panels.` };
+    }
+    for (const panel of remainingPanels.splice(0, needed)) panelRooms.set(panel.id, locationLabel);
+  }
+
+  const automaticRooms = shuffled(rooms.filter((room) => room.panelCount === undefined));
+  if (automaticRooms.length > 0) {
+    for (const [index, panel] of remainingPanels.entries()) {
+      panelRooms.set(panel.id, automaticRooms[index % automaticRooms.length].locationLabel);
+    }
   }
 
   return {
     success: true,
-    panelRooms: panels.map((panel) => ({ panelId: panel.id, locationLabel: panelRooms.get(panel.id) || '' })),
+    panelRooms: panels.flatMap(({ id }) => {
+      const locationLabel = panelRooms.get(id);
+      return locationLabel ? [{ panelId: id, locationLabel }] : [];
+    }),
   };
 }
 
@@ -1226,13 +1287,16 @@ export async function previewAutomaticVivaSchedule(
     _id: { $in: [...new Set([...panelExaminerIds, ...projectMemberIds])] },
     isActive: true,
   })
-    .select('_id role')
-    .lean<Array<UserRecord & { role?: unknown }>>();
+    .select('_id role program')
+    .lean<UserRecord[]>();
   const activeSupervisorIds = new Set(
     users.filter((user) => user.role === 'supervisor').map((user) => String(user._id))
   );
-  const activeStudentIds = new Set(
-    users.filter((user) => user.role === 'student').map((user) => String(user._id))
+  const studentPrograms = new Map(
+    users.filter((user) => user.role === 'student').map((user) => [
+      String(user._id),
+      typeof user.program === 'string' ? user.program : '',
+    ])
   );
   const validPanels = panels.flatMap((panel) => {
     const examinerIds = asIdList(panel.examinerIds);
@@ -1255,12 +1319,26 @@ export async function previewAutomaticVivaSchedule(
   if (validPanels.length === 0) {
     return { success: false, reason: 'invalid', error: 'No valid Viva panel is available.' };
   }
-  const panelRooms = await previewPanelRooms(
-    validPanels,
-    input.availability.map(({ locationLabel }) => locationLabel)
-  );
+  const panelRooms = await previewPanelRooms(validPanels, input.availability);
   if (!panelRooms.success) return { success: false, reason: 'invalid', error: panelRooms.error };
+  if (panelRooms.panelRooms.length === 0) {
+    return { success: false, reason: 'invalid', error: 'Assign at least one Viva panel to a room.' };
+  }
   const roomsByPanelId = new Map(panelRooms.panelRooms.map(({ panelId, locationLabel }) => [panelId, locationLabel]));
+  const programsByRoom = new Map(input.availability.map(({ locationLabel, programs }) => [roomKey(locationLabel), programs || []]));
+  const openPanels: AutomaticSchedulePanel[] = [];
+  const panelsByProgram = new Map<string, AutomaticSchedulePanel[]>();
+  for (const panel of validPanels) {
+    const room = roomsByPanelId.get(panel.id);
+    if (!room) continue;
+    const programs = programsByRoom.get(roomKey(room));
+    if (!programs?.length) openPanels.push(panel);
+    for (const program of programs || []) {
+      const matchingPanels = panelsByProgram.get(program) || [];
+      matchingPanels.push(panel);
+      panelsByProgram.set(program, matchingPanels);
+    }
+  }
   const projectsById = new Map(projects.map((project) => [String(project._id), project]));
   const attemptedProjectIds = new Set(scheduledAttempts.map((scheduledAttempt) => String(scheduledAttempt.projectId)));
   const panelWorkloads = new Map<string, number>();
@@ -1283,32 +1361,27 @@ export async function previewAutomaticVivaSchedule(
       unplaced.push({ projectId, reason: 'This selected team is no longer available.' });
       continue;
     }
-    if (!memberIds.some((memberId) => activeStudentIds.has(memberId))) {
+    const programs = new Set(memberIds.map((id) => studentPrograms.get(id)).filter((program) => program !== undefined));
+    if (programs.size === 0) {
       unplaced.push({ projectId, reason: 'This team has no active students.' });
       continue;
     }
-    schedulableProjects.push({ id: projectId, memberIds });
+    schedulableProjects.push({ id: projectId, memberIds, program: programs.size === 1 ? [...programs][0] : '' });
   }
 
   const occupancy = createAutomaticScheduleOccupancy(slots, existingReservations.reservations);
   const scheduled: VivaAutomaticScheduleDraft[] = [];
 
-  for (const project of shuffled(schedulableProjects)) {
-    if (scheduled.length >= MAX_AUTOMATIC_SCHEDULE_ENTRIES) {
-      unplaced.push({ projectId: project.id, reason: 'This automatic schedule is limited to 1,000 sessions at a time.' });
-      continue;
-    }
+  const placeProject = (project: AutomaticScheduleProject, eligiblePanels: readonly AutomaticSchedulePanel[]) => {
+    if (scheduled.length >= MAX_AUTOMATIC_SCHEDULE_ENTRIES) return false;
     const option = firstAutomaticScheduleOption(
       project,
-      shuffled(validPanels),
+      shuffled(eligiblePanels),
       slots,
       occupancy,
       panelWorkloads
     );
-    if (!option) {
-      unplaced.push({ projectId: project.id, reason: 'No available Viva slot remains after constrained teams were placed.' });
-      continue;
-    }
+    if (!option) return false;
 
     scheduled.push({
       projectId: project.id,
@@ -1319,6 +1392,22 @@ export async function previewAutomaticVivaSchedule(
     });
     reserveAutomaticScheduleOption(project, option, occupancy);
     panelWorkloads.set(option.panel.id, (panelWorkloads.get(option.panel.id) || 0) + 1);
+    return true;
+  };
+
+  // Fill program rooms before scheduling overflow with the other teams.
+  const overflow = shuffled(schedulableProjects).filter((project) => {
+    const matchingPanels = panelsByProgram.get(project.program);
+    return !matchingPanels || !placeProject(project, matchingPanels);
+  });
+  for (const project of overflow) {
+    if (placeProject(project, openPanels)) continue;
+    unplaced.push({
+      projectId: project.id,
+      reason: scheduled.length >= MAX_AUTOMATIC_SCHEDULE_ENTRIES
+        ? 'This automatic schedule is limited to 1,000 sessions at a time.'
+        : 'No available Viva slot remains in an eligible room.',
+    });
   }
 
   return { success: true, draft: { panelRooms: panelRooms.panelRooms, scheduled, unplaced } };

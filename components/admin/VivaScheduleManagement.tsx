@@ -4,10 +4,11 @@ import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarCheck2, CalendarDays, Download, Loader2, XCircle } from 'lucide-react';
 
+import { PROGRAM_MAP } from '../../config/appSettings';
 import type { VivaPanelDto } from '../../lib/vivaPanelAdmin';
 import type { VivaExaminerOption, VivaRoundDto, VivaTeamOption } from '../../lib/vivaRoundAdmin';
 import type { VivaAutomaticSchedulePreview, VivaScheduleDto } from '../../lib/vivaScheduling';
-import { Badge, Button, DashboardPanel, SectionHeader, StyledInput, TextArea } from '../ui';
+import { Badge, Button, DashboardPanel, SectionHeader, Select, StyledInput, TextArea } from '../ui';
 import { downloadBlob } from './reports/downloadTextFile';
 
 type AvailabilityDraft = {
@@ -18,6 +19,12 @@ type AvailabilityDraft = {
   rooms: string;
 };
 
+type RoomPreferences = { panelCount?: string; programs?: string[] };
+const SCHEDULE_TABS = [
+  { id: 'availability', label: 'Availability' },
+  { id: 'rooms', label: 'Room assignments' },
+] as const;
+
 type BusyAction = 'preview' | 'apply' | 'confirm' | 'cancel' | 'swap' | 'download' | null;
 
 type VivaScheduleManagementProps = {
@@ -27,7 +34,7 @@ type VivaScheduleManagementProps = {
   examiners: VivaExaminerOption[];
   schedules: VivaScheduleDto[];
   isRoundSaving: boolean;
-  onSaved: (schedules: VivaScheduleDto[]) => void;
+  onSaved: (schedules: VivaScheduleDto[], panelRooms?: VivaAutomaticSchedulePreview['panelRooms']) => void;
   onConfirmed: (round: VivaRoundDto) => void;
 };
 
@@ -196,6 +203,9 @@ export default function VivaScheduleManagement({
   onConfirmed,
 }: VivaScheduleManagementProps) {
   const [availability, setAvailability] = useState<AvailabilityDraft>(initialAvailability);
+  const [activeTab, setActiveTab] = useState<(typeof SCHEDULE_TABS)[number]['id']>('availability');
+  const [roomPreferences, setRoomPreferences] = useState<Record<string, RoomPreferences>>({});
+  const [panelRooms, setPanelRooms] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<VivaAutomaticSchedulePreview | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -223,9 +233,17 @@ export default function VivaScheduleManagement({
   );
   const hasSchedule = roundSchedules.some((schedule) => schedule.phase !== 'cancelled');
   const disabled = Boolean(round.confirmedAt) || isRoundSaving || busy !== null;
+  const rooms = roomList(availability.rooms);
+  const programs = [...new Set(roundTeams.map((team) => team.program).filter((program) => Object.hasOwn(PROGRAM_MAP, program)))].sort();
 
-  const updateAvailability = (field: Exclude<keyof AvailabilityDraft, 'rooms'>, value: string) => {
+  const updateAvailability = (field: keyof AvailabilityDraft, value: string) => {
     setAvailability((current) => ({ ...current, [field]: value }));
+    setDraft(null);
+  };
+
+  const updateRoomPreferences = (room: string, preferences: RoomPreferences) => {
+    setRoomPreferences((current) => ({ ...current, [room]: { ...current[room], ...preferences } }));
+    setDraft(null);
   };
 
   const preview = async (event: FormEvent<HTMLFormElement>) => {
@@ -233,7 +251,6 @@ export default function VivaScheduleManagement({
 
     const startsAt = localDateTime(availability.startDate, availability.startTime);
     const endsAt = localDateTime(availability.endDate, availability.endTime);
-    const rooms = roomList(availability.rooms);
     if (!startsAt || !endsAt || startsAt >= endsAt || rooms.length === 0 || rooms.length > 32) {
       setError('Choose a valid local time window and between 1 and 32 rooms.');
       return;
@@ -248,11 +265,18 @@ export default function VivaScheduleManagement({
         body: JSON.stringify({
           action: 'preview-automatic-schedule',
           roundId: round.id,
-          availability: rooms.map((locationLabel) => ({
-            startsAt: startsAt.toISOString(),
-            endsAt: endsAt.toISOString(),
-            locationLabel,
-          })),
+          availability: rooms.map((locationLabel) => {
+            const key = locationLabel.toLocaleLowerCase();
+            const preferences = roomPreferences[key];
+            return {
+              startsAt: startsAt.toISOString(),
+              endsAt: endsAt.toISOString(),
+              locationLabel,
+              panelCount: preferences?.panelCount ? Number(preferences.panelCount) : undefined,
+              panelIds: panels.filter((panel) => !panel.locationLabel && panelRooms[panel.id] === key).map((panel) => panel.id),
+              programs: preferences?.programs?.filter((program) => programs.includes(program)),
+            };
+          }),
         }),
       });
       const body: unknown = await response.json().catch(() => ({}));
@@ -298,7 +322,7 @@ export default function VivaScheduleManagement({
         throw new Error('Viva schedule response was invalid.');
       }
 
-      if (saved.length) onSaved(saved);
+      if (saved.length) onSaved(saved, pendingDraft?.panelRooms);
       if (confirm) onConfirmed(body.round as VivaRoundDto);
       setDraft(null);
       setMessage(confirm ? 'Viva schedule confirmed.' : `${saved.length} Viva sessions scheduled.`);
@@ -410,33 +434,145 @@ export default function VivaScheduleManagement({
         {message && <p role="status" className="mb-4 rounded-xl bg-[var(--color-success-soft)] px-4 py-3 text-sm font-semibold text-[var(--color-success)]">{message}</p>}
 
         {!round.confirmedAt && (
-          <form onSubmit={preview} className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(14rem,0.8fr)]">
-            <AvailabilityDateTimeField
-              label="Available from (your local time)"
-              dateId="viva-availability-start-date"
-              timeId="viva-availability-start-time"
-              date={availability.startDate}
-              time={availability.startTime}
-              disabled={disabled}
-              onDateChange={(value) => updateAvailability('startDate', value)}
-              onTimeChange={(value) => updateAvailability('startTime', value)}
-            />
-            <AvailabilityDateTimeField
-              label="Available until (your local time)"
-              dateId="viva-availability-end-date"
-              timeId="viva-availability-end-time"
-              date={availability.endDate}
-              time={availability.endTime}
-              disabled={disabled}
-              onDateChange={(value) => updateAvailability('endDate', value)}
-              onTimeChange={(value) => updateAvailability('endTime', value)}
-            />
-            <div>
-              <label htmlFor="viva-availability-rooms" className="mb-2 block text-sm font-bold text-[var(--color-text)]">Rooms, one per line</label>
-              <TextArea id="viva-availability-rooms" required value={availability.rooms} placeholder={'Lab 3\nLab 4'} disabled={disabled} onChange={(event) => setAvailability((current) => ({ ...current, rooms: event.target.value }))} />
-              <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">Each panel is randomly assigned one room when this draft is saved. Multiple panels may use the same room at the same time.</p>
+          <form onSubmit={preview} noValidate className="space-y-4">
+            <div role="tablist" aria-label="Schedule settings" className="flex flex-wrap gap-2">
+              {SCHEDULE_TABS.map(({ id, label }, index) => (
+                <Button
+                  key={id}
+                  id={`viva-schedule-tab-${id}`}
+                  role="tab"
+                  aria-selected={activeTab === id}
+                  aria-controls={`viva-schedule-settings-${id}`}
+                  tabIndex={activeTab === id ? 0 : -1}
+                  variant={activeTab === id ? 'primary' : 'outline'}
+                  onClick={() => setActiveTab(id)}
+                  onKeyDown={(event) => {
+                    const next = event.key === 'Home' ? SCHEDULE_TABS[0]
+                      : event.key === 'End' ? SCHEDULE_TABS[1]
+                      : event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? SCHEDULE_TABS[1 - index]
+                      : null;
+                    if (!next) return;
+                    event.preventDefault();
+                    setActiveTab(next.id);
+                    document.getElementById(`viva-schedule-tab-${next.id}`)?.focus();
+                  }}
+                >
+                  {label}
+                </Button>
+              ))}
             </div>
-            <div className="xl:col-span-3 flex justify-end">
+            <div role="tabpanel" id="viva-schedule-settings-availability" aria-labelledby="viva-schedule-tab-availability" hidden={activeTab !== 'availability'}>
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(14rem,0.8fr)]">
+                <AvailabilityDateTimeField
+                  label="Available from (your local time)"
+                  dateId="viva-availability-start-date"
+                  timeId="viva-availability-start-time"
+                  date={availability.startDate}
+                  time={availability.startTime}
+                  disabled={disabled}
+                  onDateChange={(value) => updateAvailability('startDate', value)}
+                  onTimeChange={(value) => updateAvailability('startTime', value)}
+                />
+                <AvailabilityDateTimeField
+                  label="Available until (your local time)"
+                  dateId="viva-availability-end-date"
+                  timeId="viva-availability-end-time"
+                  date={availability.endDate}
+                  time={availability.endTime}
+                  disabled={disabled}
+                  onDateChange={(value) => updateAvailability('endDate', value)}
+                  onTimeChange={(value) => updateAvailability('endTime', value)}
+                />
+                <div>
+                  <label htmlFor="viva-availability-rooms" className="mb-2 block text-sm font-bold text-[var(--color-text)]">Rooms, one per line</label>
+                  <TextArea id="viva-availability-rooms" required value={availability.rooms} placeholder={'Lab 3\nLab 4'} disabled={disabled} onChange={(event) => updateAvailability('rooms', event.target.value)} />
+                  <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">Panels are assigned rooms automatically unless you set room assignments. Multiple panels can run in a room at the same time.</p>
+                </div>
+              </div>
+            </div>
+            <div role="tabpanel" id="viva-schedule-settings-rooms" aria-labelledby="viva-schedule-tab-rooms" hidden={activeTab !== 'rooms'} tabIndex={rooms.length ? undefined : 0}>
+              {rooms.length === 0 ? (
+                <p className="text-sm text-[var(--color-text-muted)]">Add rooms in Availability to configure their panels and programs.</p>
+              ) : (
+                <fieldset disabled={disabled} className="space-y-4">
+                  <p className="text-sm text-[var(--color-text-muted)]">Leave a panel count blank for automatic assignment. Rooms with no programs selected take any team, including overflow.</p>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {rooms.map((room) => {
+                      const key = room.toLocaleLowerCase();
+                      const preferences = roomPreferences[key];
+                      const selectedPrograms = preferences?.programs || [];
+                      return (
+                        <fieldset key={key} className="min-w-0 space-y-3 rounded-xl border border-[var(--color-border)] p-3">
+                          <legend className="max-w-full break-words px-1 text-sm font-bold">{room}</legend>
+                          <label className="grid gap-1 text-sm font-semibold">
+                            Panel count
+                            <StyledInput
+                              type="number"
+                              min={0}
+                              max={panels.length}
+                              step={1}
+                              placeholder="Automatic"
+                              value={preferences?.panelCount ?? ''}
+                              onChange={(event) => updateRoomPreferences(key, { panelCount: event.target.value })}
+                            />
+                          </label>
+                          {programs.length > 0 && (
+                            <fieldset>
+                              <legend className="text-sm font-semibold">Programs</legend>
+                              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
+                                {programs.map((program) => (
+                                  <label key={program} className="inline-flex items-center gap-2 text-sm">
+                                    <input
+                                      type="checkbox"
+                                      className="size-4 accent-[var(--color-primary)]"
+                                      checked={selectedPrograms.includes(program)}
+                                      onChange={(event) => updateRoomPreferences(key, {
+                                        programs: event.target.checked
+                                          ? [...selectedPrograms, program]
+                                          : selectedPrograms.filter((selected) => selected !== program),
+                                      })}
+                                    />
+                                    {program}
+                                  </label>
+                                ))}
+                              </div>
+                            </fieldset>
+                          )}
+                        </fieldset>
+                      );
+                    })}
+                  </div>
+                  {panels.length > 0 && (
+                    <fieldset>
+                      <legend className="text-sm font-bold">Panel rooms</legend>
+                      <div className="mt-2 grid max-h-80 gap-3 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+                        {panels.map((panel) => (
+                          <label key={panel.id} className="grid min-w-0 gap-1 break-words text-sm font-semibold">
+                            Panel {panelNumberById.get(panel.id)} · {examiners.find((examiner) => examiner.id === panel.panelAdminId)?.name || 'Panel admin'}
+                            <Select
+                              value={panel.locationLabel || rooms.find((room) => room.toLocaleLowerCase() === panelRooms[panel.id])?.toLocaleLowerCase() || ''}
+                              disabled={Boolean(panel.locationLabel)}
+                              onChange={(event) => {
+                                setPanelRooms((current) => ({ ...current, [panel.id]: event.target.value }));
+                                setDraft(null);
+                              }}
+                            >
+                              {panel.locationLabel
+                                ? <option value={panel.locationLabel}>{panel.locationLabel} (fixed)</option>
+                                : <>
+                                  <option value="">Automatic</option>
+                                  {rooms.map((room) => <option key={room} value={room.toLocaleLowerCase()}>{room}</option>)}
+                                </>}
+                            </Select>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+                </fieldset>
+              )}
+            </div>
+            <div className="flex justify-end">
               <Button type="submit" disabled={disabled || roundTeams.length === 0 || panels.length === 0}>
                 {busy === 'preview' ? <Loader2 className="animate-spin" size={16} /> : <CalendarDays size={16} />}
                 {busy === 'preview' ? 'Generating...' : 'Generate automatic draft'}
