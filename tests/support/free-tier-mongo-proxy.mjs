@@ -26,7 +26,7 @@ export function maximumPerSecond(times) {
   return maximum;
 }
 
-export async function startProxy({ listenPort = 27018, targetPort = 27019, latencyMs = 20 } = {}) {
+export async function startProxy({ listenPort = 27018, targetPort = 27019, latencyMs = 20, spacingMs = 10, onForward } = {}) {
   const sockets = new Set();
   const forwarded = [];
   const commands = {};
@@ -46,18 +46,23 @@ export async function startProxy({ listenPort = 27018, targetPort = 27019, laten
         const packet = pending.subarray(0, size);
         pending = pending.subarray(size);
         const command = commandName(packet);
-        const send = async () => {
+        const receivedAt = onForward ? performance.now() : 0;
+        const send = async (readyAt) => {
           if (CRUD.has(command)) {
-            const wait = 10 - (performance.now() - lastForward);
+            const wait = spacingMs - (performance.now() - lastForward);
             if (wait > 0) await pause(Math.ceil(wait));
             lastForward = performance.now();
             forwarded.push(lastForward);
             commands[command] = (commands[command] || 0) + 1;
+            onForward?.({ command, at: Date.now(), preQueueMs: readyAt - receivedAt, pacingWaitMs: lastForward - readyAt });
           }
           if (!upstream.destroyed) upstream.write(packet);
         };
         setTimeout(() => {
-          if (CRUD.has(command)) tail = tail.then(send);
+          if (CRUD.has(command)) {
+            const readyAt = onForward ? performance.now() : 0;
+            tail = tail.then(() => send(readyAt));
+          }
           else void send();
         }, latencyMs);
       }

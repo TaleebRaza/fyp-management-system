@@ -171,3 +171,40 @@ test('propagates server errors instead of hiding them', async () => {
     );
   });
 });
+
+const submissionInput = { id: 'student', title: 'Title', desc: 'Description', domains: ['AI'], tools: 'Tools', pdfUrl: 'proposals/student/staged.pdf', fileSize: 32 };
+
+test('only explicitly pre-admission busy responses retry using the same submission body', async () => {
+  const originalTimer = globalThis.setTimeout;
+  const bodies = [];
+  const delays = [];
+  globalThis.setTimeout = (fn, ms) => { delays.push(ms); queueMicrotask(fn); };
+  try {
+    await withMockFetch(async (url, init) => {
+      assert.equal(url, '/api/dashboard/student');
+      bodies.push(init.body);
+      if (bodies.length < 3) return new Response(JSON.stringify({ code: 'PROPOSAL_ADMISSION_BUSY', error: 'Busy' }), { status: 503 });
+      return new Response(JSON.stringify({ message: 'Submitted' }));
+    }, async () => assert.equal((await api.submitStudentProject(submissionInput)).message, 'Submitted'));
+    assert.equal(new Set(bodies).size, 1);
+    assert.equal(bodies.length, 3);
+    assert.ok(delays[0] >= 2000 && delays[0] < 3000 && delays[1] >= 4000 && delays[1] < 5000);
+  } finally { globalThis.setTimeout = originalTimer; }
+});
+
+test('busy retries are bounded to five attempts; unknown 503, expired reservation and transport failure never replay', async () => {
+  const originalTimer = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => { queueMicrotask(fn); };
+  try {
+    for (const [status, code, expected] of [[503, 'PROPOSAL_ADMISSION_BUSY', 5], [503, undefined, 1], [409, undefined, 1]]) {
+      let attempts = 0;
+      await withMockFetch(async () => { attempts++; return new Response(JSON.stringify({ code, error: 'Rejected' }), { status }); },
+        async () => assert.rejects(api.submitStudentProject(submissionInput), /Rejected/));
+      assert.equal(attempts, expected);
+    }
+    let attempts = 0;
+    await withMockFetch(async () => { attempts++; throw new Error('connection lost'); },
+      async () => assert.rejects(api.submitStudentProject(submissionInput), /connection lost/));
+    assert.equal(attempts, 1);
+  } finally { globalThis.setTimeout = originalTimer; }
+});

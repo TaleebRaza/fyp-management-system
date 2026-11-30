@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { withTransaction, TransactionBusyError } from '../../../../lib/transaction';
 import { isCheckoutTimeout, workAdmission, WorkBusyError } from '../../../../lib/workAdmission';
+import { recordTestTiming, testTimingsEnabled } from '../../../../lib/testTimings';
 import User from '../../../../models/User';
 import Project from '../../../../models/Project';
 import RegistrationPolicy from '../../../../models/RegistrationPolicy';
@@ -99,9 +100,22 @@ export async function POST(req: NextRequest) {
   try {
     const json = await readBoundedJson(req, JSON_BODY_LIMITS.form);
     if (json.ok && isRecord(json.value) && json.value.action === 'submitProject') {
-      release = await workAdmission.proposal();
+      try {
+        release = await workAdmission.proposal();
+      } catch (error) {
+        if (!(error instanceof WorkBusyError)) throw error;
+        if (testTimingsEnabled) recordTestTiming(error.reason === 'expired' ? 'proposalExpired' : 'proposalOverflow', 0);
+        // No authentication, storage verification or business mutation has run yet.
+        return NextResponse.json({ error: error.message, code: 'PROPOSAL_ADMISSION_BUSY' }, {
+          status: 503, headers: { 'Retry-After': '2' },
+        });
+      }
     }
-    const currentUser = await requireCurrentUser(req, ['student']);
+    const currentUser = await requireCurrentUser<NonNullable<Parameters<typeof buildFineRestriction>[0]>>(
+      req, ['student'], json.ok && isRecord(json.value) && json.value.action === 'submitProject'
+        ? 'lateRegistrationDays lateRegistrationFine lateRegistrationFineStatus registrationPunishment'
+        : undefined
+    );
     if (!currentUser) {
       return NextResponse.json({ error: 'Unauthorized student request.' }, { status: 401 });
     }
@@ -489,14 +503,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized student submission.' }, { status: 401 });
     }
 
-    const triggeringStudent = await User.findOne({
-      _id: submissionStudentId,
-      role: 'student',
-    }).select('_id lateRegistrationDays lateRegistrationFine lateRegistrationFineStatus registrationPunishment');
-    if (!triggeringStudent) {
-      return NextResponse.json({ error: 'Student not found' }, { status: 404 });
-    }
-    const triggeringProject = await Project.findOne({ members: triggeringStudent._id })
+    const triggeringProject = await Project.findOne({ members: submissionStudentId })
       .select('_id members')
       .lean();
     if (!triggeringProject) {
@@ -510,10 +517,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Title, description, tools, and a PDF are required.' }, { status: 400 });
     }
 
-    const submissionFineRestriction = buildFineRestriction(triggeringStudent);
+    const submissionFineRestriction = buildFineRestriction(currentUser);
     const submissionTeamFineRestriction = await getTeamFineRestriction(
       triggeringProject._id,
-      triggeringStudent._id,
+      submissionStudentId,
       triggeringProject.members
     );
     const fineRestrictions = submissionTeamFineRestriction
@@ -594,7 +601,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid uploaded PDF.' }, { status: 400 });
     }
 
-    await finalizeUploadReservation({
+    const submission = await finalizeUploadReservation({
       key: uploadedKey,
       ownerId: submissionStudentId,
       kind: 'pdf',
@@ -746,7 +753,7 @@ if (oldPdfKey && oldPdfKey !== uploadedObject.key) {
       },
     });
 
-    await recordCurrentUserActivity('project-submitted', currentUser);
+    if (submission.finalizedNow) await recordCurrentUserActivity('project-submitted', currentUser);
 
     return NextResponse.json({ message: 'Project Submitted!' }, { status: 200 });
   } catch (error) {

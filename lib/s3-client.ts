@@ -24,23 +24,33 @@ const storageClient = new S3Client({
   forcePathStyle: true,
 });
 
-if (testTimingsEnabled) {
-  storageClient.middlewareStack.add(next => async args => {
-    const started = performance.now();
-    try {
-      return await next(args);
-    } finally {
-      recordTestTiming('storage', performance.now() - started);
-    }
-  }, { step: 'initialize', name: 'fypTestTiming' });
-}
-
 const s3Client = new Proxy(storageClient, {
   get(target, property, receiver) {
     if (property === 'send') {
-      return (...args: Parameters<S3Client['send']>) => {
+      return (...args: unknown[]) => {
         assertStorageConfigured();
-        return target.send(...args);
+        const send = () => Reflect.apply(target.send, target, args);
+        if (!testTimingsEnabled) return send();
+        const started = performance.now();
+        const commandName = (args[0] as { constructor?: { name?: string } } | undefined)?.constructor?.name;
+        const record = () => {
+          const elapsed = performance.now() - started;
+          recordTestTiming('storage', elapsed);
+          switch (commandName) {
+            case 'HeadObjectCommand': recordTestTiming('storageHead', elapsed); break;
+            case 'GetObjectCommand': recordTestTiming('storageGet', elapsed); break;
+            case 'CopyObjectCommand': recordTestTiming('storageCopy', elapsed); break;
+            case 'DeleteObjectCommand': recordTestTiming('storageDelete', elapsed); break;
+          }
+        };
+        // Presigning does not call send(). Count SDK sends, not middleware resolution.
+        const callback = args.at(-1);
+        if (typeof callback === 'function') {
+          args[args.length - 1] = (...values: unknown[]) => { record(); return Reflect.apply(callback, undefined, values); };
+          try { return send(); } catch (error) { record(); throw error; }
+        }
+        try { return Promise.resolve(send()).finally(record); }
+        catch (error) { record(); throw error; }
       };
     }
     return Reflect.get(target, property, receiver);

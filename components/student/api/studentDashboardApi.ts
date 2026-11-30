@@ -31,6 +31,7 @@ export type StudentProjectSubmission = {
 };
 
 export type StudentProjectSubmissionResponse = {
+  code?: string;
   message?: string;
   error?: string;
 };
@@ -140,14 +141,21 @@ export async function uploadStudentPdf(selectedFile: File): Promise<StudentPdfUp
 export async function submitStudentProject(
   input: StudentProjectSubmission
 ): Promise<StudentProjectSubmissionResponse> {
-  const response = await fetch('/api/dashboard/student', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...input, action: 'submitProject' }),
-  });
-  const data = await readJson<StudentProjectSubmissionResponse>(response);
-  if (!response.ok) {
-    throw new Error(readError(data, 'Failed to submit project.'));
+  const body = JSON.stringify({ ...input, action: 'submitProject' });
+  // Retry only an explicit pre-processing rejection, never an ambiguous network/commit failure.
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch('/api/dashboard/student', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    const data = await readJson<StudentProjectSubmissionResponse>(response);
+    if (response.ok) return data;
+    if (response.status !== 503 || data.code !== 'PROPOSAL_ADMISSION_BUSY' || attempt >= 4) {
+      throw new Error(readError(data, 'Failed to submit project.'));
+    }
+    // Four retries, with jitter to avoid releasing an entire class at once.
+    const delay = Math.min(8000, 2000 * 2 ** attempt) + Math.floor(Math.random() * 1000);
+    await new Promise<void>(resolve => setTimeout(resolve, delay));
   }
-  return data;
 }

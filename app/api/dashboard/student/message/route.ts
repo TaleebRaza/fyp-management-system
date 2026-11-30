@@ -147,7 +147,7 @@ async function replaceCurrentMessage(
           { studentMessageId: { $exists: false } },
         ],
       };
-  const updated = await User.updateOne(
+  const updated = await User.findOneAndUpdate(
     { _id: student._id, role: 'student', ...currentMessageGate },
     {
       $set: {
@@ -159,16 +159,13 @@ async function replaceCurrentMessage(
         studentMessageAcknowledgedAt: null,
       },
     },
-    { session }
-  );
-  if (updated.modifiedCount !== 1) {
+    { session, returnDocument: 'after' }
+  ).select('studentMessageId studentMessageType studentMessageContent studentMessageSize studentMessageCreatedAt studentMessageAcknowledgedAt').lean();
+  if (!updated) {
     throw new StorageProtocolError('Your message changed. Refresh and try again.', 409);
   }
 
-  return await User.findById(student._id)
-    .select('studentMessageId studentMessageType studentMessageContent studentMessageSize studentMessageCreatedAt studentMessageAcknowledgedAt')
-    .session(session)
-    .lean();
+  return updated;
 }
 
 function audioMessageId(key: string) {

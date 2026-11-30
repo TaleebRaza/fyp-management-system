@@ -503,55 +503,73 @@ function assembleCurrentContext(
 
 async function readCurrentContext(
   vivaSession: VivaSessionRecord,
-  actorId?: string,
-  databaseSession?: ClientSession
+  actorId: string,
+  databaseSession: ClientSession
 ): Promise<CurrentContextResult> {
+  const sessionId = asId(vivaSession._id);
   const roundId = asId(vivaSession.roundId);
   const panelId = asId(vivaSession.panelId);
   const projectId = asId(vivaSession.projectId);
-  if (!roundId || !panelId || !projectId) {
+  if (!sessionId || !roundId || !panelId || !projectId) {
     return { success: false, reason: 'invalid', error: 'This Viva session has incomplete scheduling data.' };
   }
 
-  const roundQuery = VivaRound.findById(roundId)
-    .select('_id name targetPanelSize minimumPanelSize vivaDurationMinutes confirmedAt frozenAt');
-  const panelQuery = VivaPanel.findById(panelId).select('_id roundId examinerIds panelAdminId');
-  const projectQuery = Project.findById(projectId)
-    .select('_id supervisorId members title description domains tools pdfUrl pdfSize');
-  if (databaseSession) {
-    roundQuery.session(databaseSession);
-    panelQuery.session(databaseSession);
-    projectQuery.session(databaseSession);
-  }
-  const [round, panel, project] = databaseSession
-    ? [
-        await roundQuery.lean<VivaRoundRecord | null>(),
-        await panelQuery.lean<VivaPanelRecord | null>(),
-        await projectQuery.lean<VivaProjectRecord | null>(),
-      ] as const
-    : await Promise.all([
-        roundQuery.lean<VivaRoundRecord | null>(),
-        panelQuery.lean<VivaPanelRecord | null>(),
-        projectQuery.lean<VivaProjectRecord | null>(),
-      ]);
+  // One indexed aggregation instead of three sequential reads on the same transaction.
+  // Keep participant validation and all writes inside this transaction.
+  const [context] = await VivaSession.aggregate<{
+    round?: VivaRoundRecord;
+    panel?: VivaPanelRecord;
+    project?: VivaProjectRecord;
+    people?: VivaUserRecord[];
+  }>([
+    { $match: { _id: new mongoose.Types.ObjectId(sessionId) } },
+    // Match the casting behavior of the previous findById calls, including legacy string IDs.
+    { $project: {
+      roundId: { $literal: new mongoose.Types.ObjectId(roundId) },
+      panelId: { $literal: new mongoose.Types.ObjectId(panelId) },
+      projectId: { $literal: new mongoose.Types.ObjectId(projectId) },
+    } },
+    { $lookup: {
+      from: VivaRound.collection.name, localField: 'roundId', foreignField: '_id', as: 'round',
+      pipeline: [{ $project: { name: 1, targetPanelSize: 1, minimumPanelSize: 1, vivaDurationMinutes: 1, confirmedAt: 1, frozenAt: 1 } }],
+    } },
+    { $lookup: {
+      from: VivaPanel.collection.name, localField: 'panelId', foreignField: '_id', as: 'panel',
+      pipeline: [{ $project: { roundId: 1, examinerIds: 1, panelAdminId: 1 } }],
+    } },
+    { $lookup: {
+      from: Project.collection.name, localField: 'projectId', foreignField: '_id', as: 'project',
+      pipeline: [{ $project: { supervisorId: 1, members: 1, title: 1, description: 1, domains: 1, tools: 1, pdfUrl: 1, pdfSize: 1 } }],
+    } },
+    { $project: {
+      _id: 0,
+      round: { $arrayElemAt: ['$round', 0] },
+      panel: { $arrayElemAt: ['$panel', 0] },
+      project: { $arrayElemAt: ['$project', 0] },
+    } },
+    { $set: { participantIds: { $map: {
+      input: { $concatArrays: [
+        { $cond: [{ $isArray: '$panel.examinerIds' }, '$panel.examinerIds', []] },
+        { $cond: [{ $isArray: '$project.members' }, '$project.members', []] },
+        [{ $ifNull: ['$project.supervisorId', null] }],
+      ] },
+      as: 'participant',
+      in: { $convert: { input: { $trim: { input: { $convert: { input: '$$participant', to: 'string', onError: '', onNull: '' } } } }, to: 'objectId', onError: null, onNull: null } },
+    } } } },
+    { $lookup: {
+      from: User.collection.name, localField: 'participantIds', foreignField: '_id', as: 'people',
+      pipeline: [{ $project: { name: 1, rollNo: 1, role: 1, isActive: 1 } }],
+    } },
+    { $unset: 'participantIds' },
+  ]).session(databaseSession).exec();
+  const { round, panel, project } = context || {};
   if (!round || !panel || !project) {
     return { success: false, reason: 'invalid', error: 'The scheduled Viva round, panel, or team no longer exists.' };
   }
   if (!(round.confirmedAt instanceof Date) || !Number.isFinite(round.confirmedAt.getTime())) {
     return { success: false, reason: 'invalid', error: 'This Viva round must be confirmed before sessions can start.' };
   }
-  const panelMemberIds = asIdList(panel.examinerIds) || [];
-  const projectMemberIds = asIdList(project.members) || [];
-  const projectSupervisorId = asId(project.supervisorId);
-  const participantIds = [...new Set([
-    ...panelMemberIds,
-    ...projectMemberIds,
-    ...(projectSupervisorId ? [projectSupervisorId] : []),
-  ])];
-  const peopleQuery = User.find({ _id: { $in: participantIds } })
-    .select('_id name rollNo role isActive');
-  if (databaseSession) peopleQuery.session(databaseSession);
-  const people = await peopleQuery.lean<VivaUserRecord[]>();
+  const people = context?.people || [];
   const peopleById = new Map(people.map((person) => [String(person._id), person]));
   return assembleCurrentContext(vivaSession, round, panel, project, peopleById, actorId);
 }
@@ -976,7 +994,13 @@ export async function requeueVivaSession(
   }
 }
 
-export async function getVivaPanelSessions(actorId: string, preview = false): Promise<VivaSessionWorkspaceDto[]> {
+export type VivaSessionScope = 'all' | 'active' | 'history';
+
+export async function getVivaPanelSessions(
+  actorId: string,
+  preview = false,
+  scope: VivaSessionScope = 'all'
+): Promise<VivaSessionWorkspaceDto[]> {
   if (!mongoose.Types.ObjectId.isValid(actorId)) return [];
 
   const panels = await VivaPanel.find({ examinerIds: actorId })
@@ -991,7 +1015,9 @@ export async function getVivaPanelSessions(actorId: string, preview = false): Pr
     const sessions = await VivaSession.find({
       panelId: { $in: panels.map((panel) => panel._id) },
       cancelledAt: null,
-      ...(preview ? { completedAt: null, scheduledAt: { $type: 'date' } } : {}),
+      ...(preview || scope === 'active' ? { completedAt: null } : {}),
+      ...(!preview && scope === 'history' ? { completedAt: { $type: 'date' } } : {}),
+      ...(preview ? { scheduledAt: { $type: 'date' } } : {}),
       ...(cursor ? { $or: [
         { scheduledAt: { $gt: cursor.scheduledAt } },
         { scheduledAt: cursor.scheduledAt, _id: { $gt: cursor._id } },

@@ -121,11 +121,12 @@ export default function LoginView({
             <div className="px-5 py-5 sm:px-6">
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
+                  <label htmlFor="login-roll-no" className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
                     Roll No / Username
                   </label>
                   <StyledInput
                     icon={User}
+                    id="login-roll-no"
                     name="rollNo"
                     type="text"
                     required
@@ -135,11 +136,12 @@ export default function LoginView({
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
+                  <label htmlFor="login-password" className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
                     Password
                   </label>
                   <StyledInput
                     icon={Lock}
+                    id="login-password"
                     name="password"
                     type="password"
                     required

@@ -11,7 +11,7 @@ async function load(path, modules = {}) {
   }).outputText;
   const exports = {};
   vm.runInNewContext(code, {
-    exports, Date, URL, console: { ...console, warn() {} },
+    exports, Date, URL, process: { env: {} }, console: { ...console, warn() {} },
     require(name) {
       const found = Object.entries(modules).find(([suffix]) => name.endsWith(suffix));
       assert.ok(found, `Unexpected import: ${name}`);
@@ -25,6 +25,7 @@ test('transaction helper restarts invite collisions, preserves business errors a
   let callbacks = 0;
   let ends = 0;
   const api = await load('lib/transaction.ts', {
+    '/testTimings': { testTimingsEnabled: false, recordTestTiming() {} },
     mongoose: { startSession: async () => ({
       withTransaction: async (run) => { callbacks++; return run(); },
       endSession: async () => { ends++; },
@@ -51,6 +52,7 @@ test('transaction helper restarts invite collisions, preserves business errors a
 
 test('shared-write admission serializes transactions, bounds waiting jobs and releases after errors', async () => {
   const api = await load('lib/transaction.ts', {
+    '/testTimings': { testTimingsEnabled: false, recordTestTiming() {} },
     mongoose: { startSession: async () => ({ withTransaction: (run) => run(), endSession: async () => {} }) },
   });
   let release;

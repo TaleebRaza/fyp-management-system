@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import StorageDeletionOutbox from '../models/StorageDeletionOutbox';
 import SystemConfig from '../models/SystemConfig';
 import UploadReservation from '../models/UploadReservation';
+import { findSharedStorageKeys } from './storageReferenceSafety';
 import { APP_SETTINGS } from '../config/appSettings';
 import { BUCKET_NAME, getS3Client, MAX_STORAGE_BYTES } from './s3-client';
 import { withTransaction, withSharedWriteTransaction } from './transaction';
@@ -259,7 +260,7 @@ export async function enqueueStorageDeletion(
     throw new StorageProtocolError('Invalid storage deletion target.', 400);
   }
 
-  await StorageDeletionOutbox.findOneAndUpdate(
+  await StorageDeletionOutbox.updateOne(
     { key: target.key },
     {
       $max: { bytes: target.bytes, reservedBytes },
@@ -321,32 +322,40 @@ async function verifyUploadObject(reservation: {
   expectedBytes: number;
   expectedContentType: string;
 }) {
-  const object = await getS3Client().send(
-    new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: reservation.key })
-  );
-  const actualBytes = Number(object.ContentLength || 0);
-  const actualContentType = String(object.ContentType || '').split(';', 1)[0];
-  if (
-    actualBytes <= 0
-    || actualBytes !== reservation.expectedBytes
-    || actualContentType !== reservation.expectedContentType
-  ) {
+  const actualBytes = reservation.expectedBytes;
+  if (!Number.isSafeInteger(actualBytes) || actualBytes <= 0) {
     throw new StorageProtocolError('Uploaded object does not match its reservation.', 400);
   }
 
-  const prefix = await getS3Client().send(
-    new GetObjectCommand({ Bucket: BUCKET_NAME, Key: reservation.key, Range: 'bytes=0-7' })
-  );
-  const bytes = prefix.Body ? await prefix.Body.transformToByteArray() : new Uint8Array();
-  if (!hasExpectedStorageMagic(reservation.kind, bytes)) {
-    throw new StorageProtocolError('Uploaded object has an invalid file signature.', 400);
-  }
-
-  if (!object.ETag) {
+  // The ranged response supplies the full object size, type and ETag for the
+  // same bytes being inspected. ContentLength alone is only the range length.
+  const prefixLength = Math.min(actualBytes, 8);
+  const prefix = await getS3Client().send(new GetObjectCommand({
+    Bucket: BUCKET_NAME,
+    Key: reservation.key,
+    Range: `bytes=0-${prefixLength - 1}`,
+  }));
+  const actualContentType = String(prefix.ContentType || '').split(';', 1)[0];
+  const validMetadata = prefix.ContentRange === `bytes 0-${prefixLength - 1}/${actualBytes}`
+    && prefix.ContentLength === prefixLength
+    && actualContentType === reservation.expectedContentType;
+  if (!validMetadata || !prefix.ETag) {
+    // Do not buffer a full response if a storage provider ignores the range.
+    if (prefix.Body && 'destroy' in prefix.Body && typeof prefix.Body.destroy === 'function') {
+      prefix.Body.destroy();
+    }
+    if (!validMetadata) {
+      throw new StorageProtocolError('Uploaded object does not match its reservation.', 400);
+    }
     throw new StorageProtocolError('Storage did not return an object identity.', 503);
   }
 
-  return { actualBytes, actualContentType, etag: object.ETag };
+  const bytes = prefix.Body ? await prefix.Body.transformToByteArray() : new Uint8Array();
+  if (bytes.length !== prefixLength || !hasExpectedStorageMagic(reservation.kind, bytes)) {
+    throw new StorageProtocolError('Uploaded object has an invalid file signature.', 400);
+  }
+
+  return { actualBytes, actualContentType, etag: prefix.ETag };
 }
 
 export async function finalizeUploadReservation<T>(input: FinalizeUploadInput<T>) {
@@ -377,6 +386,9 @@ export async function finalizeUploadReservation<T>(input: FinalizeUploadInput<T>
     });
   } catch (error) {
     await cancelUploadReservation(input.key, input.ownerId, 'invalid-upload');
+    if (isMissingStorageObject(error)) {
+      throw new StorageProtocolError('Uploaded file is missing. Upload the file again.', 409);
+    }
     throw error;
   }
 
@@ -397,8 +409,33 @@ export async function finalizeUploadReservation<T>(input: FinalizeUploadInput<T>
     throw new StorageProtocolError('Storage promotion failed. Try again.', 503);
   }
 
+  let callbackCompleted = false;
   try {
     return await withSharedWriteTransaction(async (session) => {
+      callbackCompleted = false;
+      // Claim and finalize in one conditional write. The transaction rolls this
+      // back together with quota accounting if the business commit fails.
+      const claimed = await UploadReservation.updateOne(
+        {
+          _id: reservation._id,
+          expectedBytes: reservation.expectedBytes,
+          state: 'pending',
+          expiresAt: { $gt: new Date() },
+        },
+        {
+          $set: {
+            actualBytes: verified.actualBytes,
+            actualContentType: verified.actualContentType,
+            finalKey,
+            state: 'finalized',
+          },
+        },
+        { session, runValidators: true }
+      );
+      if (claimed.modifiedCount !== 1) {
+        throw new StorageProtocolError('Upload finalization was already completed.', 409);
+      }
+
       const converted = await SystemConfig.updateOne(
         { configKey: 'storage', reservedBytes: { $gte: reservation.expectedBytes }, $expr: validLedger },
         { $inc: { reservedBytes: -reservation.expectedBytes, usedBytes: verified.actualBytes } },
@@ -408,35 +445,42 @@ export async function finalizeUploadReservation<T>(input: FinalizeUploadInput<T>
         await assertStorageLedgerReady(session);
         throw new Error('Storage reservation ledger is inconsistent.');
       }
-      const activeReservation = await UploadReservation.findOne({
-        _id: reservation._id,
-        expectedBytes: reservation.expectedBytes,
-        state: 'pending',
-        expiresAt: { $gt: new Date() },
-      }).session(session);
-      if (!activeReservation) {
-        throw new StorageProtocolError('Upload finalization was already completed.', 409);
-      }
 
       const uploadedObject = { ...verified, key: finalKey };
       const result = await input.commit(session, uploadedObject);
 
       await enqueueStorageDeletion({
-        key: activeReservation.key,
+        key: reservation.key,
         bytes: 0,
         adjustUsedBytes: false,
         reason: 'upload-promoted',
       }, session);
-      activeReservation.actualBytes = verified.actualBytes;
-      activeReservation.actualContentType = verified.actualContentType;
-      activeReservation.finalKey = finalKey;
-      activeReservation.state = 'finalized';
-      await activeReservation.save({ session });
 
+      callbackCompleted = true;
       return { finalizedNow: true, finalKey, result };
     });
   } catch (error) {
-    await getS3Client().send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: finalKey })).catch(() => undefined);
+    // A callback that completed may have committed even if commit/session cleanup
+    // reported an error. Never delete its potentially live file on an ambiguous outcome.
+    if (callbackCompleted) {
+      console.error('storage_promotion_commit_outcome_uncertain');
+      throw error;
+    }
+    // This attempt did not finish its transactional writes. Its random promoted key
+    // cannot be referenced by a committed reservation from a different attempt.
+    try {
+      await getS3Client().send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: finalKey }));
+    } catch {
+      try {
+        await withStorageTransaction(async (session) => {
+          await enqueueStorageDeletion({ key: finalKey, bytes: 0, adjustUsedBytes: false,
+            reason: 'upload-promotion-compensation' }, session);
+        });
+      } catch {
+        // Do not mask the original failure; a failed outbox write requires reconciliation.
+        console.error('storage_promotion_compensation_enqueue_failed');
+      }
+    }
     throw error;
   }
 }
@@ -555,6 +599,13 @@ export async function processStorageDeletionOutbox(limit = 25, deadline = Infini
     maxJobLagMs = Math.max(maxJobLagMs, Math.max(now.getTime() - target.nextAttemptAt.getTime(), 0));
 
     try {
+      // A queued compensation can become stale after a successful commit or replay.
+      const referenced = await withStorageTransaction((session) =>
+        findSharedStorageKeys({ keys: [target.key], session })
+      );
+      if (referenced.has(target.key)) {
+        throw new Error('Storage deletion target is still referenced.');
+      }
       const deletionBytes = await getDeletionBytes(target);
       await getS3Client().send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: target.key }));
       await withStorageTransaction(async (session) => {

@@ -22,3 +22,13 @@ test('an expired waiter cannot consume the next available slot', async () => {
   const releaseNext = await acquire();
   releaseNext();
 });
+
+ test('proposal admission distinguishes overflow from deadline expiry', async () => {
+  const acquire = createWorkAdmission(1, 1, 5);
+  const release = await acquire();
+  const pending = acquire();
+  const expired = assert.rejects(pending, error => error.reason === 'expired');
+  await assert.rejects(acquire(), error => error.reason === 'overflow');
+  await expired;
+  release();
+});

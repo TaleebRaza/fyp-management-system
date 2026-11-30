@@ -231,6 +231,11 @@ export async function runVivaGradeCompletionIntegration(testDatabaseUri) {
     assert.equal(completedAgenda.length, 1);
     assert.equal(completedAgenda[0].phase, 'completed');
     assert.equal(completedAgenda[0].canManage, true);
+    assert.deepEqual(await getPanelAdminVivaSessions(String(panelAdmin._id), false, 'active'), []);
+    assert.deepEqual(await getPanelAdminVivaSessions(String(panelAdmin._id), false, 'history'), completedAgenda);
+    assert.deepEqual(await getPanelAdminVivaSessions(String(panelMember._id), false, 'history'),
+      completedAgenda.map((session) => ({ ...session, canManage: false })));
+    assert.deepEqual(await getPanelAdminVivaSessions(String(projectSupervisor._id), false, 'history'), []);
     assert.equal(await VivaAuditEvent.countDocuments({ sessionId: scheduled.schedule.id, event: 'session-finalized' }), 1);
 
     const otherProject = await Project.create({ members: [], inviteCode: 'OTHER901', title: 'Unrelated team' });
@@ -255,6 +260,43 @@ export async function runVivaGradeCompletionIntegration(testDatabaseUri) {
     assert.deepEqual(remainingRound.projectIds.map(String), [String(otherProject._id)]);
     assert.equal(remainingRound.heldProjectIds.length, 0);
     assert.equal((await Project.findById(otherProject._id).lean()).title, 'Unrelated team');
+
+    // Synthetic aged panel: history uses saved snapshots, never live project data.
+    // The existing integration guard restricts this to the disposable local database.
+    const agedRows = Array.from({ length: 100 }, (_, index) => {
+      const projectId = new mongoose.Types.ObjectId();
+      return {
+        ...completedSession,
+        _id: new mongoose.Types.ObjectId(), projectId,
+        projectSnapshot: { ...completedSession.projectSnapshot, projectId: String(projectId) },
+        scheduledAt: new Date(Date.UTC(2026, 0, 1 + index)),
+      };
+    });
+    await VivaSession.collection.insertMany(agedRows);
+    const activeFilter = { panelId: panel._id, cancelledAt: null, completedAt: null };
+    const fullFilter = { panelId: panel._id, cancelledAt: null };
+    const historyFilter = { panelId: panel._id, cancelledAt: null, completedAt: { $type: 'date' } };
+    const stats = {};
+    for (const [scope, filter] of Object.entries({ active: activeFilter, all: fullFilter, history: historyFilter })) {
+      const explained = await VivaSession.find(filter).sort({ scheduledAt: 1, _id: 1 }).explain('executionStats');
+      stats[scope] = {
+        returned: explained.executionStats.nReturned,
+        examined: explained.executionStats.totalDocsExamined,
+        keysExamined: explained.executionStats.totalKeysExamined,
+        ms: explained.executionStats.executionTimeMillis,
+      };
+    }
+    assert.equal(stats.active.returned, 0);
+    assert.equal(stats.all.returned, 100);
+    assert.equal(stats.history.returned, 100);
+    const agedActive = await getPanelAdminVivaSessions(String(panelAdmin._id), false, 'active');
+    const agedHistory = await getPanelAdminVivaSessions(String(panelAdmin._id), false, 'history');
+    const agedAll = await getPanelAdminVivaSessions(String(panelAdmin._id));
+    assert.equal(agedActive.length, 0);
+    assert.equal(agedHistory.length, 100);
+    assert.deepEqual(agedHistory, agedAll);
+    assert.deepEqual(await getPanelAdminVivaSessions(String(projectSupervisor._id), false, 'history'), []);
+    console.log(JSON.stringify({ agedVivaHistory: stats, activeBytes: Buffer.byteLength(JSON.stringify(agedActive)), allBytes: Buffer.byteLength(JSON.stringify(agedAll)) }));
 
     console.log(JSON.stringify({
       database: testDatabase.pathname.slice(1),

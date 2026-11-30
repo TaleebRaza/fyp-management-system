@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from 'mongoose';
 
+import { recordTestTiming, testTimingsEnabled } from './testTimings';
 import VivaAuditEvent, { type VivaAuditEventType } from '../models/VivaAuditEvent';
 
 export type VivaAuditEventInput = {
@@ -14,16 +15,22 @@ export type VivaAuditEventInput = {
 };
 
 export async function withVivaTransaction<T>(operation: (session: ClientSession) => Promise<T>) {
-  const session = await mongoose.startSession();
-
+  const started = testTimingsEnabled ? performance.now() : 0;
   try {
-    let result!: T;
-    await session.withTransaction(async () => {
-      result = await operation(session);
-    });
-    return result;
+    const session = await mongoose.startSession();
+    try {
+      let result!: T;
+      let attempts = 0;
+      await session.withTransaction(async () => {
+        if (testTimingsEnabled && attempts++ > 0) recordTestTiming('vivaTransactionRetry', 0);
+        result = await operation(session);
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
   } finally {
-    await session.endSession();
+    if (testTimingsEnabled) recordTestTiming('vivaTransaction', performance.now() - started);
   }
 }
 

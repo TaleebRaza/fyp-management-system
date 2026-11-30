@@ -160,22 +160,26 @@ function formatDateTime(value: string) {
 export default function VivaSessionWorkspace() {
   const [sessions, setSessions] = useState<VivaSessionWorkspaceDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [pendingAction, setPendingAction] = useState<{ sessionId: string; type: 'start' | 'save' | 'complete' | 'requeue' } | null>(null);
   const [gradeDrafts, setGradeDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [requeueSessionId, setRequeueSessionId] = useState<string | null>(null);
+  const busy = Boolean(pendingAction) || isHistoryLoading;
 
   const loadSessions = useCallback(async () => {
     setIsLoading(true);
     setError('');
     try {
-      const response = await fetch('/api/dashboard/supervisor/viva', { cache: 'no-store' });
+      const response = await fetch('/api/dashboard/supervisor/viva?scope=active', { cache: 'no-store' });
       const body: unknown = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(readError(body, 'Unable to load Viva sessions.'));
 
       const nextSessions = readSessions(body);
       if (!nextSessions) throw new Error('Viva session response was invalid.');
       setSessions(orderSessions(nextSessions));
+      setHistoryLoaded(false);
       setGradeDrafts(Object.fromEntries(nextSessions.map((session) => [session.id, session.result?.grade || ''])));
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to load Viva sessions.');
@@ -188,8 +192,34 @@ export default function VivaSessionWorkspace() {
     queueMicrotask(() => void loadSessions());
   }, [loadSessions]);
 
+  const loadHistory = async () => {
+    if (busy || isLoading) return;
+    setIsHistoryLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/dashboard/supervisor/viva?scope=history', { cache: 'no-store' });
+      const body: unknown = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(readError(body, 'Unable to load completed Viva sessions.'));
+      const history = readSessions(body);
+      if (!history || history.some((session) => session.phase !== 'completed')) {
+        throw new Error('Viva history response was invalid.');
+      }
+      // A session may have completed in another tab since the active agenda loaded.
+      const completedIds = new Set(history.map((session) => session.id));
+      setSessions((current) => orderSessions([
+        ...current.filter((session) => session.phase !== 'completed' && !completedIds.has(session.id)),
+        ...history,
+      ]));
+      setHistoryLoaded(true);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to load completed Viva sessions.');
+    } finally {
+      setIsHistoryLoading(false);
+    }
+  };
+
   const startSession = async (sessionId: string) => {
-    if (pendingAction) return;
+    if (busy) return;
 
     setPendingAction({ sessionId, type: 'start' });
     setError('');
@@ -216,7 +246,7 @@ export default function VivaSessionWorkspace() {
   };
 
   const saveGrade = async (session: VivaSessionWorkspaceDto) => {
-    if (pendingAction) return;
+    if (busy) return;
 
     const grade = gradeDrafts[session.id] || '';
     if (!grade) {
@@ -249,7 +279,7 @@ export default function VivaSessionWorkspace() {
   };
 
   const completeSession = async (session: VivaSessionWorkspaceDto) => {
-    if (pendingAction || !session.result) return;
+    if (busy || !session.result) return;
 
     setPendingAction({ sessionId: session.id, type: 'complete' });
     setError('');
@@ -278,14 +308,14 @@ export default function VivaSessionWorkspace() {
   };
 
   const requeueSession = async () => {
-    if (pendingAction || !requeueSessionId) return;
+    if (busy || !requeueSessionId) return;
     const session = sessions.find((candidate) => candidate.id === requeueSessionId);
     if (!session || session.phase !== 'running' || session.result) return;
 
     setPendingAction({ sessionId: session.id, type: 'requeue' });
     setError('');
     try {
-      const response = await fetch('/api/dashboard/supervisor/viva', {
+      const response = await fetch('/api/dashboard/supervisor/viva?scope=active', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'requeue-session', sessionId: session.id, version: session.version }),
@@ -294,7 +324,10 @@ export default function VivaSessionWorkspace() {
       if (!response.ok) throw new Error(readError(body, 'Unable to requeue the Viva session.'));
       const nextSessions = readSessions(body);
       if (!nextSessions) throw new Error('Viva requeue response was invalid.');
-      setSessions(orderSessions(nextSessions));
+      setSessions((current) => orderSessions([
+        ...nextSessions,
+        ...current.filter((candidate) => candidate.phase === 'completed'),
+      ]));
       setGradeDrafts(Object.fromEntries(nextSessions.map((candidate) => [candidate.id, candidate.result?.grade || ''])));
       setRequeueSessionId(null);
     } catch (requestError) {
@@ -318,12 +351,12 @@ export default function VivaSessionWorkspace() {
       <DashboardPanel>
         <SectionHeader
           title="Viva Sessions"
-          description="Your assigned Viva agenda. Only panel admins can start, grade, or complete a session."
-          action={<Button variant="outline" onClick={() => void loadSessions()} disabled={Boolean(pendingAction)}><RefreshCw size={16} />Reload</Button>}
+          description="Your assigned Viva agenda. Only panel admins can start, grade, or complete a session. Completed history loads on request."
+          action={<Button variant="outline" onClick={() => void loadSessions()} disabled={busy}><RefreshCw size={16} />Reload</Button>}
         />
         {error && <p role="alert" className="rounded-xl bg-[var(--color-danger-soft)] px-4 py-3 text-sm font-semibold text-[var(--color-danger)]">{error}</p>}
         {!error && sessions.length === 0 && (
-          <p className="text-sm leading-6 text-[var(--color-text-muted)]">No Viva sessions are assigned to your panel.</p>
+          <p className="text-sm leading-6 text-[var(--color-text-muted)]">No sessions to display. Load completed history to view past sessions.</p>
         )}
       </DashboardPanel>
 
@@ -361,7 +394,7 @@ export default function VivaSessionWorkspace() {
             </dl>
             {session.phase === 'scheduled' && session.canManage && (
               <div className="mt-6 flex justify-end">
-                <Button onClick={() => void startSession(session.id)} disabled={Boolean(pendingAction)}>
+                <Button onClick={() => void startSession(session.id)} disabled={busy}>
                   {isStarting ? <Loader2 className="animate-spin" size={16} /> : <Play size={16} />}
                   {isStarting ? 'Starting...' : 'Start Viva'}
                 </Button>
@@ -374,7 +407,7 @@ export default function VivaSessionWorkspace() {
                   <Select
                     value={selectedGrade}
                     onChange={(event) => setGradeDrafts((current) => ({ ...current, [session.id]: event.target.value }))}
-                    disabled={Boolean(pendingAction)}
+                    disabled={busy}
                   >
                     <option value="">Select a grade</option>
                     {session.gradeScale.map((grade) => (
@@ -382,16 +415,16 @@ export default function VivaSessionWorkspace() {
                     ))}
                   </Select>
                 </label>
-                <Button onClick={() => void saveGrade(session)} disabled={Boolean(pendingAction) || !selectedGrade || !hasUnsavedGrade}>
+                <Button onClick={() => void saveGrade(session)} disabled={busy || !selectedGrade || !hasUnsavedGrade}>
                   {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
                   {isSaving ? 'Saving...' : 'Save grade'}
                 </Button>
-                <Button variant="success" onClick={() => void completeSession(session)} disabled={Boolean(pendingAction) || !session.result || hasUnsavedGrade}>
+                <Button variant="success" onClick={() => void completeSession(session)} disabled={busy || !session.result || hasUnsavedGrade}>
                   {isCompleting ? <Loader2 className="animate-spin" size={16} /> : <CheckCircle2 size={16} />}
                   {isCompleting ? 'Completing...' : 'Complete Viva'}
                 </Button>
                 {!session.result && (
-                  <Button variant="danger" onClick={() => setRequeueSessionId(session.id)} disabled={Boolean(pendingAction)}>
+                  <Button variant="danger" onClick={() => setRequeueSessionId(session.id)} disabled={busy}>
                     {isRequeueing ? <Loader2 className="animate-spin" size={16} /> : <XCircle size={16} />}
                     Cancel start and move last
                   </Button>
@@ -406,17 +439,31 @@ export default function VivaSessionWorkspace() {
           </DashboardPanel>
         );
       })}
+      <DashboardPanel>
+        <SectionHeader
+          title="Completed Viva history"
+          description={historyLoaded
+            ? `${sessions.filter((session) => session.phase === 'completed').length} completed sessions loaded.`
+            : 'Load earlier completed sessions when needed.'}
+          action={(
+            <Button variant="outline" onClick={() => void loadHistory()} disabled={busy}>
+              {isHistoryLoading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />}
+              {isHistoryLoading ? 'Loading history...' : historyLoaded ? 'Refresh completed history' : 'Load completed history'}
+            </Button>
+          )}
+        />
+      </DashboardPanel>
       <Dialog
         open={Boolean(requeueSessionId)}
         onClose={() => setRequeueSessionId(null)}
-        closeDisabled={Boolean(pendingAction)}
+        closeDisabled={busy}
         title="Cancel this start and move the team last?"
         description="The running session will return to scheduled and later teams on this panel will move forward one slot."
         size="sm"
         footer={(
           <>
-            <Button variant="outline" onClick={() => setRequeueSessionId(null)} disabled={Boolean(pendingAction)}>Keep running</Button>
-            <Button variant="danger" onClick={() => void requeueSession()} disabled={Boolean(pendingAction)}>
+            <Button variant="outline" onClick={() => setRequeueSessionId(null)} disabled={busy}>Keep running</Button>
+            <Button variant="danger" onClick={() => void requeueSession()} disabled={busy}>
               {pendingAction?.type === 'requeue' ? <Loader2 className="animate-spin" size={16} /> : <XCircle size={16} />}
               Confirm requeue
             </Button>

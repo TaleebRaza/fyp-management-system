@@ -20,7 +20,8 @@ export const dynamic = 'force-dynamic';
 
 async function enqueueCurrentBroadcastDeletion(
   supervisor: InstanceType<typeof User>,
-  session: Parameters<typeof enqueueStorageDeletion>[1]
+  session: Parameters<typeof enqueueStorageDeletion>[1],
+  ledgerAlreadyValidated = false
 ) {
   if (supervisor.broadcastType !== 'audio' || !supervisor.broadcastContent) return;
 
@@ -31,7 +32,7 @@ async function enqueueCurrentBroadcastDeletion(
       409
     );
   }
-  await assertStorageLedgerReady(session);
+  if (!ledgerAlreadyValidated) await assertStorageLedgerReady(session);
   const sharedKeys = await findSharedStorageKeys({
     keys: [key],
     excludedSupervisorIds: [supervisor._id],
@@ -63,6 +64,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing required broadcast fields.' }, { status: 400 });
     }
 
+    let publishedNow = true;
     if (broadcastType === 'text') {
       const text = normalizeText(broadcastContent, 2_000);
       if (!text) return NextResponse.json({ error: 'Broadcast text is required.' }, { status: 400 });
@@ -82,7 +84,7 @@ export async function POST(req: NextRequest) {
       const key = normalizeStorageKey(broadcastContent);
       if (!key) return NextResponse.json({ error: 'Invalid broadcast upload.' }, { status: 400 });
 
-      await finalizeUploadReservation({
+      const publication = await finalizeUploadReservation({
         key,
         ownerId: currentUser.id,
         kind: 'broadcast',
@@ -90,7 +92,7 @@ export async function POST(req: NextRequest) {
           const supervisor = await User.findOne({ _id: currentUser.id, role: 'supervisor' }).session(session);
           if (!supervisor) throw new StorageProtocolError('Supervisor not found.', 404);
 
-          await enqueueCurrentBroadcastDeletion(supervisor, session);
+          await enqueueCurrentBroadcastDeletion(supervisor, session, true);
           supervisor.broadcastType = 'audio';
           supervisor.broadcastContent = uploadedObject.key;
           supervisor.broadcastSize = uploadedObject.actualBytes;
@@ -98,9 +100,10 @@ export async function POST(req: NextRequest) {
           await supervisor.save({ session });
         },
       });
+      publishedNow = publication.finalizedNow;
     }
 
-    await recordCurrentUserActivity('supervisor-broadcast-published', currentUser);
+    if (publishedNow) await recordCurrentUserActivity('supervisor-broadcast-published', currentUser);
 
     return NextResponse.json({ message: 'Broadcast published successfully!' }, { status: 200 });
   } catch (error) {

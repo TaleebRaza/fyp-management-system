@@ -1,6 +1,8 @@
+import { recordTestTiming, testTimingsEnabled } from './testTimings';
+
 export class WorkBusyError extends Error {
   readonly statusCode = 503;
-  constructor() {
+  constructor(readonly reason: 'overflow' | 'expired' = 'overflow') {
     super('The portal is busy. Please try again shortly.');
   }
 }
@@ -23,7 +25,7 @@ export function createWorkAdmission(width: number, maxWaiting = 16, waitMs = 500
     if (active < width) {
       active++;
     } else {
-      if (waiting.size >= maxWaiting) throw new WorkBusyError();
+      if (waiting.size >= maxWaiting) throw new WorkBusyError('overflow');
       await new Promise<void>((resolve, reject) => {
         const admit = () => {
           clearTimeout(timer);
@@ -31,7 +33,7 @@ export function createWorkAdmission(width: number, maxWaiting = 16, waitMs = 500
         };
         const timer = setTimeout(() => {
           waiting.delete(admit);
-          reject(new WorkBusyError());
+          reject(new WorkBusyError('expired'));
         }, waitMs);
         waiting.add(admit);
       });
@@ -55,5 +57,7 @@ export const workAdmission = processState.portalWorkAdmission ??= {
 };
 
 export function isCheckoutTimeout(error: unknown) {
-  return error instanceof Error && error.name === 'MongoWaitQueueTimeoutError';
+  const timedOut = error instanceof Error && error.name === 'MongoWaitQueueTimeoutError';
+  if (timedOut && testTimingsEnabled) recordTestTiming('mongoCheckoutTimeout', 0);
+  return timedOut;
 }

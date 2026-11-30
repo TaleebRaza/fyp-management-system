@@ -33,7 +33,13 @@ export async function GET(req: NextRequest) {
     }
 
     const preview = req.nextUrl.searchParams.get('preview') === '1';
-    const sessions = await getVivaPanelSessions(currentUser.id, preview);
+    const scope = req.nextUrl.searchParams.get('scope');
+    if (scope !== null && scope !== 'active' && scope !== 'history' && scope !== 'all') {
+      return NextResponse.json({ error: 'Invalid Viva session scope.' }, { status: 400 });
+    }
+    const sessions = scope === null
+      ? await getVivaPanelSessions(currentUser.id, preview)
+      : await getVivaPanelSessions(currentUser.id, preview, scope);
     return NextResponse.json({ sessions: preview
       ? sessions.filter((session) => session.phase !== 'completed').slice(0, 3).map((session) => ({
           id: session.id,
@@ -110,7 +116,9 @@ export async function POST(req: NextRequest) {
       if (!result.success) {
         return NextResponse.json({ error: result.error }, { status: responseStatus(result.reason) });
       }
-      return NextResponse.json({ sessions: await getVivaPanelSessions(currentUser.id) });
+      return NextResponse.json({ sessions: req.nextUrl.searchParams.get('scope') === 'active'
+        ? await getVivaPanelSessions(currentUser.id, false, 'active')
+        : await getVivaPanelSessions(currentUser.id) });
     }
 
     return NextResponse.json({ error: 'Invalid Viva session request.' }, { status: 400 });
