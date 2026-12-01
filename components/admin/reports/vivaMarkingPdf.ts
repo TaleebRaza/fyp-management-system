@@ -57,6 +57,7 @@ export async function createVivaMarkingPdf(
       .filter(Boolean)
       .join(', ');
     let page: PDFPage | undefined;
+    let pageNumber = 0;
     let y = 0;
 
     for (const [index, schedule] of sessions.entries()) {
@@ -71,6 +72,7 @@ export async function createVivaMarkingPdf(
 
       if (!page || y - height < MARGIN) {
         page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        pageNumber += 1;
         y = PAGE_HEIGHT - MARGIN - 12;
         for (const line of heading) {
           page.drawText(line, { x: MARGIN, y, font: bold, size: 14 });
@@ -86,7 +88,7 @@ export async function createVivaMarkingPdf(
             y: y - lineIndex * LINE_HEIGHT, font: bold, size: 10.5,
           });
         }
-        const pageLabel = `Page ${pdf.getPageCount()}`;
+        const pageLabel = `Page ${pageNumber}`;
         page.drawText(pageLabel, {
           x: PAGE_WIDTH - MARGIN - regular.widthOfTextAtSize(pageLabel, 9),
           y, font: regular, size: 9,

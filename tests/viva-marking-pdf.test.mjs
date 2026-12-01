@@ -50,6 +50,7 @@ test('Viva marking sheets pack active sessions into print-only pages for panel a
     stream.matchAll(/<([0-9A-F]+)> Tj/g),
     ([, hex]) => PDFHexString.of(hex).decodeText()
   ));
+  assert.deepEqual(pageText.flat().filter((line) => /^Page \d+$/.test(line)), ['Page 1', 'Page 2', 'Page 1']);
   assert.ok(pageText[0].includes('Panel admin: First Admin'));
   assert.ok(pageText[0].includes('Room: Lab 3'));
   assert.ok(pageText[0].includes('Panel members: Panel Member, Another Member'));
