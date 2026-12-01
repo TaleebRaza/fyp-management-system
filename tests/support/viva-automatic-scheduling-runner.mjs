@@ -424,6 +424,27 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
     assert.equal((await VivaSession.findById(applied.schedules[0].id).lean()).locationLabel, 'Lab 3');
     assert.equal(await VivaSession.countDocuments({}), 7);
 
+    const replacementPreview = await previewAutomaticVivaSchedule({
+      ...availability(String(round._id), '2026-11-10T13:00:00.000Z', '2026-11-10T14:00:00.000Z'),
+      replaceSaved: true,
+    });
+    assert.equal(replacementPreview.success, true, replacementPreview.error);
+    assert.equal(replacementPreview.draft.scheduled.length, 4);
+    assert.equal(await VivaSession.countDocuments({ roundId: round._id, cancelledAt: null }), 6);
+    const replacementInput = {
+      ...automaticSaveInput(replacementPreview.draft),
+      replaceRevision: replacementPreview.draft.replaceRevision,
+    };
+    const replaced = await applyAutomaticVivaSchedule(replacementInput, actor);
+    assert.equal(replaced.success, true, replaced.error);
+    assert.equal(replaced.schedules.filter(({ phase }) => phase === 'cancelled').length, 2);
+    const survivingSessions = await VivaSession.find({ roundId: round._id, cancelledAt: null }).lean();
+    assert.equal(survivingSessions.length, 4);
+    assert.ok(survivingSessions.every(({ scheduledAt }) => scheduledAt >= new Date('2026-11-10T13:00:00.000Z')));
+    const staleReplacement = await applyAutomaticVivaSchedule(replacementInput, actor);
+    assert.equal(staleReplacement.success, false);
+    assert.equal(staleReplacement.reason, 'concurrent-change');
+
     const confirmed = await confirmVivaRound(String(round._id), actor, undefined, {
       roundId: String(round._id),
       panelRooms: [{ panelId: String(firstPanel._id), locationLabel: 'Lab 5' }],

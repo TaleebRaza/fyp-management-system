@@ -108,11 +108,13 @@ function readPreview(value: unknown): VivaAutomaticSchedulePreview | null {
     && typeof entry.projectId === 'string'
     && typeof entry.reason === 'string'
   ));
+  const replaceRevision = value.replaceRevision;
+  if (typeof replaceRevision !== 'number' || !Number.isSafeInteger(replaceRevision) || replaceRevision < 0) return null;
 
   return panelRooms.length === value.panelRooms.length
     && scheduled.length === value.scheduled.length
     && unplaced.length === value.unplaced.length
-    ? { panelRooms, scheduled, unplaced }
+    ? { panelRooms, scheduled, unplaced, replaceRevision }
     : null;
 }
 
@@ -242,8 +244,8 @@ export default function VivaScheduleManagement({
   const draftRoomChanges = draft?.panelRooms.filter(({ panelId, locationLabel }) => (
     panels.find((panel) => panel.id === panelId)?.locationLabel !== locationLabel
   )) ?? [];
-  const canSaveDraft = Boolean(draft?.scheduled.length || draftRoomChanges.length);
-  const unplacedTeams = draft?.unplaced.filter(({ projectId }) => !scheduledProjectIds.has(projectId)) ?? [];
+  const canSaveDraft = Boolean(draft?.scheduled.length);
+  const unplacedTeams = draft?.unplaced ?? [];
 
   const updateAvailability = (field: keyof AvailabilityDraft, value: string) => {
     setAvailability((current) => ({ ...current, [field]: value }));
@@ -267,6 +269,7 @@ export default function VivaScheduleManagement({
 
     setBusy('preview');
     setError('');
+    setDraft(null);
     try {
       const response = await fetch('/api/admin/viva', {
         method: 'POST',
@@ -274,6 +277,7 @@ export default function VivaScheduleManagement({
         body: JSON.stringify({
           action: 'preview-automatic-schedule',
           roundId: round.id,
+          replaceSaved: true,
           availability: rooms.map((locationLabel) => {
             const key = locationLabel.toLocaleLowerCase();
             const preferences = roomPreferences[key];
@@ -318,6 +322,7 @@ export default function VivaScheduleManagement({
           roundId: round.id,
           panelRooms: pendingDraft?.panelRooms,
           schedules: pendingDraft?.scheduled,
+          replaceRevision: pendingDraft?.replaceRevision,
         }),
       });
       const body: unknown = await response.json().catch(() => ({}));
@@ -504,7 +509,7 @@ export default function VivaScheduleManagement({
                 <p className="text-sm text-[var(--color-text-muted)]">Add rooms in Availability to configure their panels and programs.</p>
               ) : (
                 <fieldset disabled={disabled} className="space-y-4">
-                  <p className="text-sm text-[var(--color-text-muted)]">Leave a panel count blank for automatic assignment. Rooms with no programs selected take any team, including overflow. Saved sessions move with their panel when you save a room change.</p>
+                  <p className="text-sm text-[var(--color-text-muted)]">Leave a panel count blank for automatic assignment. Rooms with no programs selected take any team, including overflow.</p>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {rooms.map((room) => {
                       const key = room.toLocaleLowerCase();
@@ -587,7 +592,11 @@ export default function VivaScheduleManagement({
 
         {draft && (
           <div className="mt-6 space-y-4">
-            <p className="text-sm text-[var(--color-text-muted)]">{draft.scheduled.length} new sessions ready to save.</p>
+            <p className="text-sm text-[var(--color-text-muted)]">
+              {canSaveDraft
+                ? `${draft.scheduled.length} sessions in this draft. Saving or confirming it will replace the saved schedule.`
+                : 'No sessions fit this draft. The saved schedule is still in place.'}
+            </p>
             {draftRoomChanges.length > 0 && (
               <ul className="list-inside list-disc text-sm text-[var(--color-text-muted)]">
                 {draftRoomChanges.map(({ panelId, locationLabel }) => (
@@ -646,7 +655,7 @@ export default function VivaScheduleManagement({
 
         {!round.confirmedAt && (
           <div className="mt-6 flex justify-end">
-            <Button variant="success" onClick={() => void save(true)} disabled={disabled || (!hasSchedule && !draft?.scheduled.length)}>
+            <Button variant="success" onClick={() => void save(true)} disabled={disabled || (draft ? !canSaveDraft : !hasSchedule)}>
               {busy === 'confirm' ? <Loader2 className="animate-spin" size={16} /> : <CalendarCheck2 size={16} />}
               {busy === 'confirm' ? 'Confirming...' : 'Confirm schedule'}
             </Button>
