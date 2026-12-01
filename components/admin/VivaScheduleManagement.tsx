@@ -218,7 +218,7 @@ export default function VivaScheduleManagement({
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancellationReason, setCancellationReason] = useState('');
   const [showHeldProjects, setShowHeldProjects] = useState(false);
-  const [swapSourceId, setSwapSourceId] = useState<string | null>(null);
+  const [openSwapId, setOpenSwapId] = useState<string | null>(null);
 
   const roundTeams = useMemo(
     () => teams.filter((team) => round.projectIds.includes(team.id)),
@@ -238,6 +238,7 @@ export default function VivaScheduleManagement({
   );
   const scheduledProjectIds = new Set(roundSchedules.filter(({ phase }) => phase !== 'cancelled').map(({ projectId }) => projectId));
   const hasSchedule = scheduledProjectIds.size > 0;
+  const scheduledPanelIds = new Set(roundSchedules.filter(({ phase }) => phase === 'scheduled').map(({ panelId }) => panelId));
   const disabled = Boolean(round.confirmedAt) || isRoundSaving || busy !== null;
   const rooms = roomList(availability.rooms);
   const programs = [...new Set(roundTeams.map((team) => team.program).filter((program) => Object.hasOwn(PROGRAM_MAP, program)))].sort();
@@ -399,7 +400,7 @@ export default function VivaScheduleManagement({
     const target = roundSchedules.find((schedule) => schedule.id === targetId);
     if (!source || !target || source.phase !== 'scheduled' || target.phase !== 'scheduled') {
       setError('Only two unstarted scheduled sessions can swap panels.');
-      setSwapSourceId(null);
+      setOpenSwapId(null);
       return;
     }
 
@@ -425,11 +426,12 @@ export default function VivaScheduleManagement({
         throw new Error('Viva panel swap response was invalid.');
       }
       onSaved(swapped);
-      setMessage('Panel assignments swapped.');
+      setDraft(null);
+      setMessage('Viva slots swapped.');
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to swap the Viva panels.');
     } finally {
-      setSwapSourceId(null);
+      setOpenSwapId(null);
       setBusy(null);
     }
   };
@@ -440,7 +442,7 @@ export default function VivaScheduleManagement({
         <SectionHeader
           title="Automatic Team Scheduling"
           description={round.confirmedAt
-            ? 'This round is confirmed. Sessions are visible to students; unstarted panel assignments can still be swapped below.'
+            ? 'This round is confirmed. Sessions are visible to students; unstarted Viva slots can still be swapped below.'
             : 'Choose one time window and the rooms that panels will keep for this schedule.'}
         />
 
@@ -679,7 +681,7 @@ export default function VivaScheduleManagement({
       <DashboardPanel>
         <SectionHeader
           title="Scheduled sessions"
-          description="Drag one scheduled panel onto another team, or select it and use Swap here."
+          description="Choose another panel and time from a project’s dropdown to swap the two Viva slots."
           action={hasSchedule && (
             <Button variant="outline" onClick={() => void downloadMarkingPdf()} disabled={busy !== null}>
               {busy === 'download' ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
@@ -702,41 +704,35 @@ export default function VivaScheduleManagement({
 
             <tbody>
               {roundSchedules.map((schedule) => (
-                <tr
-                  key={schedule.id}
-                  className={`border-t border-[var(--color-border)] ${swapSourceId === schedule.id ? 'bg-[var(--color-accent-soft)]' : ''}`}
-                  onDragOver={(event) => {
-                    if (schedule.phase === 'scheduled' && swapSourceId && swapSourceId !== schedule.id) event.preventDefault();
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const sourceId = event.dataTransfer.getData('text/plain') || swapSourceId;
-                    if (sourceId) void swapPanels(sourceId, schedule.id);
-                  }}
-                >
+                <tr key={schedule.id} className="border-t border-[var(--color-border)]">
                   <td className="px-4 py-3 font-semibold">
                     {teamsById.get(schedule.projectId)?.title || 'Unavailable team'}
                   </td>
 
                   <td className="whitespace-nowrap px-4 py-3">
                     {schedule.phase === 'scheduled' ? (
-                      <button
-                        type="button"
-                        draggable={busy === null}
-                        aria-pressed={swapSourceId === schedule.id}
-                        title="Drag this panel assignment to another team, or select it to reveal Swap here buttons."
-                        className="cursor-grab rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 font-semibold active:cursor-grabbing"
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = 'move';
-                          event.dataTransfer.setData('text/plain', schedule.id);
-                          setSwapSourceId(schedule.id);
+                      <Select
+                        aria-label={`Swap panel for ${teamsById.get(schedule.projectId)?.title || 'this project'}`}
+                        value=""
+                        onFocus={() => setOpenSwapId(schedule.id)}
+                        onPointerDown={() => setOpenSwapId(schedule.id)}
+                        onBlur={() => setOpenSwapId(null)}
+                        onChange={(event) => {
+                          if (event.target.value) void swapPanels(schedule.id, event.target.value);
                         }}
-                        onDragEnd={() => setSwapSourceId(null)}
-                        onClick={() => setSwapSourceId((current) => current === schedule.id ? null : schedule.id)}
-                        disabled={busy !== null}
+                        disabled={busy !== null || scheduledPanelIds.size < 2}
                       >
-                        Panel {panelNumberById.get(schedule.panelId) || '—'}
-                      </button>
+                        <option value="">Panel {panelNumberById.get(schedule.panelId) || '—'}</option>
+                        {openSwapId === schedule.id && roundSchedules
+                          .filter((target) => target.phase === 'scheduled' && target.panelId !== schedule.panelId)
+                          .map((target) => (
+                            <option key={target.id} value={target.id}>
+                              Panel {panelNumberById.get(target.panelId) || '—'} - {target.locationLabel}
+                              {' · '}{teamsById.get(target.projectId)?.title || 'Unavailable team'}
+                              {' · '}{formatLocalTime(target.scheduledAt)}
+                            </option>
+                          ))}
+                      </Select>
                     ) : `Panel ${panelNumberById.get(schedule.panelId) || '—'}`}
                   </td>
 
@@ -758,11 +754,6 @@ export default function VivaScheduleManagement({
                   <td className="px-4 py-3">
                     {schedule.phase === 'scheduled' && (
                       <div className="flex flex-wrap items-start gap-2">
-                        {swapSourceId && swapSourceId !== schedule.id && (
-                          <Button variant="outline" onClick={() => void swapPanels(swapSourceId, schedule.id)} disabled={busy !== null}>
-                            Swap here
-                          </Button>
-                        )}
                         <Button
                           variant="danger"
                           onClick={() => setCancellingId(schedule.id)}

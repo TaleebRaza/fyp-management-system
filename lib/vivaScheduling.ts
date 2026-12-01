@@ -796,7 +796,7 @@ export async function swapVivaSessionPanels(
     return await withVivaTransaction(async (session) => {
       const sessionIds = [input.first.sessionId, input.second.sessionId];
       const records = await VivaSession.find({ _id: { $in: sessionIds } })
-        .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt cancelledAt locationLabel version')
+        .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt cancelledAt locationLabel version panelSnapshot')
         .session(session)
         .lean<VivaSessionRecord[]>();
       if (records.length !== 2) {
@@ -824,6 +824,8 @@ export async function swapVivaSessionPanels(
         || second.cancelledAt instanceof Date
         || !(first.scheduledAt instanceof Date)
         || !(second.scheduledAt instanceof Date)
+        || !(first.vivaEndsAt instanceof Date)
+        || !(second.vivaEndsAt instanceof Date)
       ) {
         return { success: false, reason: 'not-swappable', error: 'Only two unstarted scheduled sessions can swap panels.' };
       }
@@ -831,61 +833,66 @@ export async function swapVivaSessionPanels(
         return { success: false, reason: 'concurrent-change', error: 'Another user changed this schedule. Reload before swapping panels.' };
       }
 
-      const panels = await VivaPanel.find({ _id: { $in: [first.panelId, second.panelId] } })
-        .select('_id locationLabel')
-        .session(session)
-        .lean<VivaPanelRecord[]>();
-      const panelsById = new Map(panels.map((panel) => [String(panel._id), panel]));
-      const firstTargetPanel = panelsById.get(String(second.panelId));
-      const secondTargetPanel = panelsById.get(String(first.panelId));
-      const firstLocation = firstTargetPanel && asLocationLabel(firstTargetPanel.locationLabel);
-      const secondLocation = secondTargetPanel && asLocationLabel(secondTargetPanel.locationLabel);
-      if (!firstTargetPanel || !secondTargetPanel || !firstLocation || !secondLocation) {
-        return { success: false, reason: 'invalid', error: 'Both panels need valid fixed rooms before they can be swapped.' };
+      const firstLocation = asLocationLabel(second.locationLabel);
+      const secondLocation = asLocationLabel(first.locationLabel);
+      if (!firstLocation || !secondLocation) {
+        return { success: false, reason: 'invalid', error: 'Both Viva slots need a room before they can be swapped.' };
       }
 
       const firstInput: VivaScheduleInput = {
         roundId: String(first.roundId),
         panelId: String(second.panelId),
         projectId: String(first.projectId),
-        scheduledAt: first.scheduledAt,
+        scheduledAt: second.scheduledAt,
         locationLabel: firstLocation,
       };
       const secondInput: VivaScheduleInput = {
         roundId: String(second.roundId),
         panelId: String(first.panelId),
         projectId: String(second.projectId),
-        scheduledAt: second.scheduledAt,
+        scheduledAt: first.scheduledAt,
         locationLabel: secondLocation,
       };
-      const firstValidation = await validateSchedule(firstInput, session, sessionIds);
-      const secondValidation = await validateSchedule(secondInput, session, sessionIds);
+      const firstValidation = await readScheduleContext(firstInput, session);
+      const secondValidation = await readScheduleContext(secondInput, session);
       if (!firstValidation.success) return { success: false, reason: 'invalid', error: firstValidation.error };
       if (!secondValidation.success) return { success: false, reason: 'invalid', error: secondValidation.error };
 
-      const pairConflict = findReservationConflict(
-        reservationFromScheduleContext(firstInput, firstValidation.context),
-        [reservationFromScheduleContext(secondInput, secondValidation.context)]
-      );
-      if (pairConflict) return { success: false, reason: 'invalid', error: pairConflict };
+      const firstContext = { ...firstValidation.context, vivaEndsAt: second.vivaEndsAt };
+      const secondContext = { ...secondValidation.context, vivaEndsAt: first.vivaEndsAt };
+      const conflict = await findScheduleConflict(firstInput, firstContext, session, sessionIds)
+        || await findScheduleConflict(secondInput, secondContext, session, sessionIds)
+        || findReservationConflict(
+          reservationFromScheduleContext(firstInput, firstContext),
+          [reservationFromScheduleContext(secondInput, secondContext)]
+        );
+      if (conflict) return { success: false, reason: 'invalid', error: conflict };
       if (!await reserveScheduleChange(firstValidation.context.round, session)) {
         return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before swapping panels.' };
       }
 
-      const write = await VivaSession.bulkWrite([
-        {
-          updateOne: {
-            filter: { _id: first._id, version: input.first.version, startedAt: null, completedAt: null, cancelledAt: null },
-            update: { $set: { panelId: second.panelId, locationLabel: firstLocation }, $inc: { version: 1 } },
-          },
-        },
-        {
-          updateOne: {
-            filter: { _id: second._id, version: input.second.version, startedAt: null, completedAt: null, cancelledAt: null },
-            update: { $set: { panelId: first.panelId, locationLabel: secondLocation }, $inc: { version: 1 } },
-          },
-        },
-      ], { session, ordered: true });
+      const write = await VivaSession.bulkWrite(
+        ([[first, second, firstLocation], [second, first, secondLocation]] as const).map(([source, target, locationLabel]) => {
+          const panelSnapshot = target.panelSnapshot?.panelId === String(target.panelId) ? target.panelSnapshot : undefined;
+          return {
+            updateOne: {
+              filter: { _id: source._id, version: source.version, startedAt: null, completedAt: null, cancelledAt: null },
+              update: {
+                $set: {
+                  panelId: target.panelId,
+                  locationLabel,
+                  scheduledAt: target.scheduledAt,
+                  vivaEndsAt: target.vivaEndsAt,
+                  ...(panelSnapshot ? { panelSnapshot } : {}),
+                },
+                ...(!panelSnapshot ? { $unset: { panelSnapshot: 1 } } : {}),
+                $inc: { version: 1 },
+              },
+            },
+          };
+        }),
+        { session, ordered: true }
+      );
       if (write.modifiedCount !== 2) {
         throw new VivaPanelSwapAbort({
           success: false,

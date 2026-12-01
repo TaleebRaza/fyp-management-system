@@ -14,9 +14,9 @@ test('admin Viva UI exposes program requirements and accessible panel swapping',
   assert.match(roundSetup, /Random team requirements/);
   assert.match(roundSetup, /Apply requirements/);
   assert.match(roundSetup, /missing \{shortage\.missing\}/);
-  assert.match(schedule, /draggable=\{busy === null\}/);
   assert.match(schedule, /action: 'swap-session-panels'/);
-  assert.match(schedule, /Swap here/);
+  assert.match(schedule, /<Select\s+aria-label=\{`Swap panel for /);
+  assert.doesNotMatch(schedule, /draggable=|Swap here/);
 });
 
 test('supervisor Viva UI confirms requeueing and does not offer it after a saved grade', async () => {

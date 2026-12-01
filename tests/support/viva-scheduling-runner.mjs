@@ -160,6 +160,20 @@ export async function runVivaSchedulingIntegration(testDatabaseUri) {
 
     await VivaPanel.updateOne({ _id: secondaryPanel._id }, { $set: { locationLabel: 'Lab 4' } });
     await VivaSession.updateOne({ _id: secondSchedule.schedule.id }, { $set: { locationLabel: 'Lab 4' } });
+    for (const [schedule, panel, teachers] of [
+      [firstSchedule.schedule, primaryPanel, [supervisorTwo, supervisorThree]],
+      [secondSchedule.schedule, secondaryPanel, [supervisorOne, supervisorFour]],
+    ]) {
+      const examiners = teachers.map(({ _id, name, rollNo }) => ({ userId: String(_id), name, rollNo }));
+      await VivaSession.updateOne({ _id: schedule.id }, {
+        $set: { panelSnapshot: { panelId: String(panel._id), panelAdmin: examiners[0], examiners } },
+      });
+    }
+    const occupiedTargetPanel = await scheduleVivaSession({
+      ...scheduleInput(String(round._id), String(projectFive._id), String(secondaryPanel._id), '2026-10-10T09:00:00.000Z'),
+      locationLabel: 'Lab 4',
+    }, actor);
+    assert.equal(occupiedTargetPanel.success, true, occupiedTargetPanel.error);
     const swapInput = {
       first: { sessionId: firstSchedule.schedule.id, version: firstSchedule.schedule.version },
       second: { sessionId: rescheduled.schedule.id, version: rescheduled.schedule.version },
@@ -174,9 +188,16 @@ export async function runVivaSchedulingIntegration(testDatabaseUri) {
     const swappedById = new Map(successfulSwap.schedules.map((schedule) => [schedule.id, schedule]));
     assert.equal(swappedById.get(firstSchedule.schedule.id).panelId, String(secondaryPanel._id));
     assert.equal(swappedById.get(firstSchedule.schedule.id).locationLabel, 'Lab 4');
+    assert.equal(swappedById.get(firstSchedule.schedule.id).scheduledAt, rescheduled.schedule.scheduledAt);
+    assert.equal(swappedById.get(firstSchedule.schedule.id).vivaEndsAt, rescheduled.schedule.vivaEndsAt);
     assert.equal(swappedById.get(secondSchedule.schedule.id).panelId, String(primaryPanel._id));
     assert.equal(swappedById.get(secondSchedule.schedule.id).locationLabel, 'Lab 3');
+    assert.equal(swappedById.get(secondSchedule.schedule.id).scheduledAt, firstSchedule.schedule.scheduledAt);
+    assert.equal(swappedById.get(secondSchedule.schedule.id).vivaEndsAt, firstSchedule.schedule.vivaEndsAt);
+    const movedSession = await VivaSession.findById(firstSchedule.schedule.id).lean();
+    assert.equal(movedSession.panelSnapshot.panelAdmin.userId, String(supervisorOne._id));
     assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-panel-swapped' }), 2);
+    await VivaSession.deleteOne({ _id: occupiedTargetPanel.schedule.id });
 
     const foreignRound = await VivaRound.create({
       name: 'Foreign round',
@@ -234,7 +255,7 @@ export async function runVivaSchedulingIntegration(testDatabaseUri) {
 
     const schedules = await getVivaSchedules();
     assert.equal(schedules.length, 4);
-    assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-scheduled' }), 5);
+    assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-scheduled' }), 6);
 
     console.log(JSON.stringify({
       database: testDatabase.pathname.slice(1),
