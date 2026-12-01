@@ -621,6 +621,7 @@ export default function AdminVivaSection() {
           <SelectionPanel
             title="Active Teachers"
             description="Choose the supervisors available to examine teams in this round."
+            fillList
             items={examiners}
             selectedIds={draft.examinerIds}
             disabled={isFrozen || isSaving}
@@ -735,6 +736,7 @@ function SelectionPanel<T extends { id: string }>({
   onClear,
   additionalAction,
   controls,
+  fillList,
   renderItem,
 }: {
   title: string;
@@ -747,10 +749,11 @@ function SelectionPanel<T extends { id: string }>({
   onClear: () => void;
   additionalAction?: ReactNode;
   controls?: ReactNode;
+  fillList?: boolean;
   renderItem: (item: T) => ReactNode;
 }) {
   return (
-    <DashboardPanel>
+    <DashboardPanel className={fillList ? 'xl:flex xl:flex-col xl:[contain:size]' : undefined}>
       <SectionHeader
         title={title}
         description={`${description} ${selectedIds.length} selected.`}
@@ -766,7 +769,7 @@ function SelectionPanel<T extends { id: string }>({
       {items.length === 0 ? (
         <p className="text-sm leading-6 text-[var(--color-text-muted)]">No eligible {title.toLowerCase()} are available.</p>
       ) : (
-        <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+        <div className={`max-h-80 space-y-2 overflow-y-auto pr-1 ${fillList ? 'xl:min-h-0 xl:max-h-none xl:flex-1' : ''}`}>
           {items.map((item) => {
             const inputId = `${title.toLowerCase().replaceAll(' ', '-')}-${item.id}`;
             return (
