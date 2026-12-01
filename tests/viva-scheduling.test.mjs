@@ -96,6 +96,7 @@ test('requires one fixed room for every automatically scheduled panel', () => {
 
   const save = parseVivaAutomaticScheduleSaveInput({
     roundId,
+    scheduleRooms: ['Lab 3', 'Unused Lab'],
     panelRooms: [
       { panelId: firstPanelId, locationLabel: 'Lab 3' },
       { panelId: secondPanelId, locationLabel: 'Lab 3' },
@@ -108,6 +109,7 @@ test('requires one fixed room for every automatically scheduled panel', () => {
     }],
   });
   assert.equal(save.success, true);
+  assert.deepEqual(save.success && save.input.scheduleRooms, ['Lab 3', 'Unused Lab']);
   assert.deepEqual(save.success && save.input.panelRooms, [
     { panelId: firstPanelId, locationLabel: 'Lab 3' },
     { panelId: secondPanelId, locationLabel: 'Lab 3' },

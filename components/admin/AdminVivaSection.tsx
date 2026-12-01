@@ -673,7 +673,10 @@ export default function AdminVivaSection() {
           examiners={examiners}
           schedules={schedules}
           isRoundSaving={isSaving}
-          onSaved={(savedSchedules, panelRooms) => {
+          onSaved={(savedSchedules, panelRooms, scheduleRooms) => {
+            if (scheduleRooms) {
+              setRounds((current) => current.map((round) => round.id === selectedRound.id ? { ...round, scheduleRooms } : round));
+            }
             const savedIds = new Set(savedSchedules.map(({ id }) => id));
             setSchedules((current) => [
               ...current.filter((schedule) => !savedIds.has(schedule.id)),

@@ -23,6 +23,7 @@ const VivaRoundSchema = new Schema(
     examinerIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     panelRevision: { type: Number, required: true, default: 0, min: 0 },
     scheduleRevision: { type: Number, required: true, default: 0, min: 0 },
+    scheduleRooms: { type: [String], default: undefined },
     heldProjectIds: [{ type: Schema.Types.ObjectId, ref: 'Project' }],
     confirmedAt: { type: Date, default: null },
     frozenAt: { type: Date, default: null },

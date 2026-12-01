@@ -100,6 +100,7 @@ export type VivaAutomaticScheduleSaveInput = {
   roundId: string;
   panelRooms: Array<{ panelId: string; locationLabel: string }>;
   schedules: VivaScheduleInput[];
+  scheduleRooms?: string[];
   replaceRevision?: number;
 };
 
@@ -481,7 +482,22 @@ export function parseVivaAutomaticScheduleSaveInput(value: unknown):
     return { success: false, error: 'Every scheduled panel needs one valid room assignment.' };
   }
 
-  return { success: true, input: { roundId, panelRooms, schedules, ...(replaceRevision === null ? {} : { replaceRevision }) } };
+  let scheduleRooms: string[] | undefined;
+  if (value.scheduleRooms !== undefined) {
+    if (!Array.isArray(value.scheduleRooms) || value.scheduleRooms.length === 0 || value.scheduleRooms.length > MAX_AUTOMATIC_SCHEDULE_AVAILABILITY_WINDOWS) {
+      return { success: false, error: 'Provide between 1 and 32 schedule rooms.' };
+    }
+    scheduleRooms = value.scheduleRooms.flatMap((room) => {
+      const label = asLocationLabel(room);
+      return label ? [label] : [];
+    });
+    const keys = new Set(scheduleRooms.map(roomKey));
+    if (keys.size !== value.scheduleRooms.length || panelRooms.some(({ locationLabel }) => !keys.has(roomKey(locationLabel)))) {
+      return { success: false, error: 'Provide unique schedule rooms including every assigned room.' };
+    }
+  }
+
+  return { success: true, input: { roundId, panelRooms, schedules, ...(scheduleRooms ? { scheduleRooms } : {}), ...(replaceRevision === null ? {} : { replaceRevision }) } };
 }
 
 export function parseVivaScheduleUpdateInput(value: unknown):
@@ -1604,6 +1620,10 @@ export async function saveAutomaticVivaSchedule(
       'concurrent-change',
       'Another administrator changed this schedule. Generate a fresh draft before saving.'
     );
+  }
+
+  if (!roundToConfirm && input.scheduleRooms) {
+    await VivaRound.updateOne({ _id: round._id }, { $set: { scheduleRooms: input.scheduleRooms } }, { session });
   }
 
   if (input.schedules.length === 0) return updatedSchedules;

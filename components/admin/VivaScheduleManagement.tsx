@@ -34,7 +34,7 @@ type VivaScheduleManagementProps = {
   examiners: VivaExaminerOption[];
   schedules: VivaScheduleDto[];
   isRoundSaving: boolean;
-  onSaved: (schedules: VivaScheduleDto[], panelRooms?: VivaAutomaticSchedulePreview['panelRooms']) => void;
+  onSaved: (schedules: VivaScheduleDto[], panelRooms?: VivaAutomaticSchedulePreview['panelRooms'], scheduleRooms?: string[]) => void;
   onConfirmed: (round: VivaRoundDto) => void;
 };
 
@@ -206,7 +206,7 @@ export default function VivaScheduleManagement({
 }: VivaScheduleManagementProps) {
   const [availability, setAvailability] = useState<AvailabilityDraft>(() => ({
     ...initialAvailability(),
-    rooms: [...new Set(panels.map(({ locationLabel }) => locationLabel).filter(Boolean))].join('\n'),
+    rooms: [...new Set([...(round.scheduleRooms ?? []), ...panels.map(({ locationLabel }) => locationLabel).filter(Boolean)])].join('\n'),
   }));
   const [activeTab, setActiveTab] = useState<(typeof SCHEDULE_TABS)[number]['id']>('availability');
   const [roomPreferences, setRoomPreferences] = useState<Record<string, RoomPreferences>>({});
@@ -331,6 +331,7 @@ export default function VivaScheduleManagement({
           panelRooms: pendingDraft?.panelRooms,
           schedules: pendingDraft?.scheduled,
           replaceRevision: pendingDraft?.replaceRevision,
+          scheduleRooms: pendingDraft ? rooms : undefined,
         }),
       });
       const body: unknown = await response.json().catch(() => ({}));
@@ -344,7 +345,7 @@ export default function VivaScheduleManagement({
         throw new Error('Viva schedule response was invalid.');
       }
 
-      if (saved.length || pendingDraft) onSaved(saved, pendingDraft?.panelRooms);
+      if (saved.length || pendingDraft) onSaved(saved, pendingDraft?.panelRooms, pendingDraft ? rooms : undefined);
       if (confirm) onConfirmed(body.round as VivaRoundDto);
       setDraft(null);
       setMessage(confirm ? 'Viva schedule confirmed.' : 'Viva schedule draft saved.');

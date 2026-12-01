@@ -37,6 +37,7 @@ export type VivaRoundInput = VivaConfiguration & {
 export type VivaRoundDto = VivaRoundInput & {
   id: string;
   panelRevision: number;
+  scheduleRooms?: string[];
   heldProjectIds: string[];
   confirmedAt: string | null;
   frozenAt: string | null;
@@ -81,6 +82,7 @@ type VivaRoundRecord = {
   examinerIds?: unknown;
   panelRevision?: unknown;
   scheduleRevision?: unknown;
+  scheduleRooms?: unknown;
   heldProjectIds?: unknown;
   confirmedAt?: Date | null;
   frozenAt?: Date | null;
@@ -289,6 +291,7 @@ function serializeVivaRound(round: VivaRoundRecord): VivaRoundDto {
     projectIds: asStringList(round.projectIds),
     examinerIds: asStringList(round.examinerIds),
     panelRevision: asPanelRevision(round.panelRevision),
+    scheduleRooms: asStringList(round.scheduleRooms),
     heldProjectIds: asStringList(round.heldProjectIds),
     confirmedAt: asDateString(round.confirmedAt),
     frozenAt: asDateString(round.frozenAt),
@@ -401,7 +404,7 @@ function toRoundFields(input: VivaRoundInput) {
 export async function getVivaRoundAdminData(includeCatalogue = true): Promise<VivaRoundAdminData> {
   const rounds = await VivaRound.find()
     .select(
-      'name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds examinerIds panelRevision heldProjectIds confirmedAt frozenAt createdAt updatedAt'
+      'name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds examinerIds panelRevision scheduleRooms heldProjectIds confirmedAt frozenAt createdAt updatedAt'
     )
     .sort({ createdAt: -1 })
     .lean<VivaRoundRecord[]>();
@@ -569,7 +572,7 @@ export async function confirmVivaRound(
   try {
     return await withVivaTransaction(async (session): Promise<VivaRoundConfirmationResult> => {
       const round = await VivaRound.findById(roundId)
-        .select('_id name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds confirmedAt scheduleRevision')
+        .select('_id name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds confirmedAt scheduleRevision scheduleRooms')
         .session(session)
         .lean<VivaRoundRecord | null>();
       if (!round) return { success: false, reason: 'not-found', error: 'This Viva round no longer exists.' };
@@ -605,7 +608,7 @@ export async function confirmVivaRound(
       }
       const confirmedRound = await VivaRound.findOneAndUpdate(
         { _id: roundId, confirmedAt: null, ...revisionFilter },
-        { $set: { confirmedAt, heldProjectIds }, $inc: { scheduleRevision: 1 } },
+        { $set: { confirmedAt, heldProjectIds, ...(draft?.scheduleRooms ? { scheduleRooms: draft.scheduleRooms } : {}) }, $inc: { scheduleRevision: 1 } },
         { returnDocument: 'after', runValidators: true, session }
       ).lean<VivaRoundRecord | null>();
       if (!confirmedRound) {
