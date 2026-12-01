@@ -1,4 +1,4 @@
-import { PDFDict, PDFDocument, PDFRef, StandardFonts, rgb, type PDFPage } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFPage } from 'pdf-lib';
 
 import { VIVA_GRADE_SCALE } from '../../../lib/viva';
 import type { VivaPanelDto } from '../../../lib/vivaPanelAdmin';
@@ -8,10 +8,16 @@ import { wrapLine } from '../../reports/pdfReport';
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
-const MARGIN = 32;
-const DETAILS_WIDTH = 258;
-const MARKING_X = MARGIN + DETAILS_WIDTH + 16;
-const BORDER = rgb(0.36, 0.4, 0.45);
+const MARGIN = 28;
+const CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN;
+const HEADER_COLUMN_WIDTH = CONTENT_WIDTH / 3;
+const DETAILS_WIDTH = 232;
+const GRADE_X = MARGIN + DETAILS_WIDTH + 16;
+const GRADE_PITCH = 21;
+const GRADE_SIZE = 11;
+const REMARK_X = GRADE_X + VIVA_GRADE_SCALE.length * GRADE_PITCH + 5;
+const LINE_HEIGHT = 12;
+const BLACK = rgb(0, 0, 0);
 
 export async function createVivaMarkingPdf(
   roundName: string,
@@ -22,101 +28,112 @@ export async function createVivaMarkingPdf(
 ) {
   const panelsById = new Map(panels.map((panel) => [panel.id, panel]));
   const examinersById = new Map(examiners.map((examiner) => [examiner.id, examiner]));
-  const byExaminer = new Map<string, VivaScheduleDto[]>();
+  const byPanel = new Map<VivaPanelDto, VivaScheduleDto[]>();
   for (const schedule of schedules.filter(({ phase }) => phase !== 'cancelled')
     .sort((first, second) => first.scheduledAt.localeCompare(second.scheduledAt))) {
     const panel = panelsById.get(schedule.panelId);
-    if (!panel?.examinerIds.length) throw new Error('A scheduled Viva is missing its panel examiners.');
-    for (const id of panel.examinerIds) {
-      const assigned = byExaminer.get(id) ?? [];
-      assigned.push(schedule);
-      byExaminer.set(id, assigned);
-    }
+    if (!panel?.panelAdminId) throw new Error('A scheduled Viva is missing its panel admin.');
+    const assigned = byPanel.get(panel) ?? [];
+    assigned.push(schedule);
+    byPanel.set(panel, assigned);
   }
 
   const pdf = await PDFDocument.create();
   pdf.setTitle('Viva marking sheets');
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const form = pdf.getForm();
   const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  let pageNumber = 0;
-  let gradeAppearances: PDFDict | undefined;
+  const heading = wrapLine(bold, `Viva marking sheet | ${roundName}`, CONTENT_WIDTH, 14);
 
-  for (const [id, sessions] of byExaminer) {
-    const examiner = examinersById.get(id);
-    const examinerLabel = examiner ? [examiner.name, examiner.rollNo].filter(Boolean).join(' / ') : id;
+  for (const [panel, sessions] of byPanel) {
+    const admin = examinersById.get(panel.panelAdminId)?.name || 'Unavailable';
+    const rooms = sessions.map((session) => session.locationLabel || panel.locationLabel || 'To be assigned');
+    const hasMultipleRooms = new Set(rooms).size > 1;
+    const adminLines = wrapLine(bold, `Panel admin: ${admin}`, HEADER_COLUMN_WIDTH - 10, 10.5);
+    const roomLines = wrapLine(bold, `Room: ${hasMultipleRooms ? 'See sessions' : rooms[0]}`, HEADER_COLUMN_WIDTH, 10.5);
+    const members = panel.examinerIds
+      .filter((id) => id !== panel.panelAdminId)
+      .map((id) => examinersById.get(id)?.name)
+      .filter(Boolean)
+      .join(', ');
     let page: PDFPage | undefined;
-    let rows = 0;
     let y = 0;
+
     for (const [index, schedule] of sessions.entries()) {
       const team = teamsById.get(schedule.projectId);
-      const title = wrapLine(bold, `${index + 1}. ${team?.title || schedule.projectId}`, DETAILS_WIDTH, 9);
+      const title = wrapLine(bold, `${index + 1}. ${team?.title || schedule.projectId}`, DETAILS_WIDTH, 10.5);
       const details = [
         time.formatRange(new Date(schedule.scheduledAt), new Date(schedule.vivaEndsAt)),
-        `Room: ${schedule.locationLabel || 'To be assigned'}`,
+        hasMultipleRooms ? `Room: ${rooms[index]}` : '',
         team?.members.map(({ rollNo, name }) => rollNo || name).join(', ') || '',
-      ].flatMap((line) => line ? wrapLine(regular, line, DETAILS_WIDTH, 8) : []);
-      const height = Math.max(68, 12 + (title.length + details.length) * 10);
-      if (!page || rows === 10 || y - height < MARGIN) {
+      ].flatMap((line) => line ? wrapLine(regular, line, DETAILS_WIDTH, 9.5) : []);
+      const height = Math.max(42, 6 + (title.length + details.length) * LINE_HEIGHT);
+
+      if (!page || y - height < MARGIN) {
         page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-        pageNumber += 1;
-        page.drawText('Viva marking sheet', { x: MARGIN, y: 793, font: bold, size: 19 });
-        y = 771;
-        for (const label of [`Supervisor: ${examinerLabel}`, `Round: ${roundName}`]) {
-          for (const line of wrapLine(regular, label, PAGE_WIDTH - 2 * MARGIN, 10)) {
-            page.drawText(line, { x: MARGIN, y, font: regular, size: 10 });
-            y -= 12;
+        y = PAGE_HEIGHT - MARGIN - 12;
+        for (const line of heading) {
+          page.drawText(line, { x: MARGIN, y, font: bold, size: 14 });
+          y -= 16;
+        }
+        y -= 4;
+        for (const [lineIndex, line] of adminLines.entries()) {
+          page.drawText(line, { x: MARGIN, y: y - lineIndex * LINE_HEIGHT, font: bold, size: 10.5 });
+        }
+        for (const [lineIndex, line] of roomLines.entries()) {
+          page.drawText(line, {
+            x: (PAGE_WIDTH - bold.widthOfTextAtSize(line, 10.5)) / 2,
+            y: y - lineIndex * LINE_HEIGHT, font: bold, size: 10.5,
+          });
+        }
+        const pageLabel = `Page ${pdf.getPageCount()}`;
+        page.drawText(pageLabel, {
+          x: PAGE_WIDTH - MARGIN - regular.widthOfTextAtSize(pageLabel, 9),
+          y, font: regular, size: 9,
+        });
+
+        y -= Math.max(adminLines.length, roomLines.length) * LINE_HEIGHT;
+        if (index === 0 && members) {
+          for (const line of wrapLine(regular, `Panel members: ${members}`, CONTENT_WIDTH, 9.5)) {
+            page.drawText(line, { x: MARGIN, y, font: regular, size: 9.5 });
+            y -= LINE_HEIGHT;
           }
         }
+        y -= 9;
+        page.drawText('Session', { x: MARGIN, y, font: bold, size: 9 });
+        page.drawText('Remarks', { x: REMARK_X, y, font: bold, size: 9 });
+        for (const [gradeIndex, { grade }] of VIVA_GRADE_SCALE.entries()) {
+          const center = GRADE_X + gradeIndex * GRADE_PITCH + GRADE_SIZE / 2;
+          page.drawText(grade, { x: center - bold.widthOfTextAtSize(grade, 9) / 2, y, font: bold, size: 9 });
+        }
         y -= 6;
-        rows = 0;
-        page.drawText(`Page ${pageNumber}`, { x: MARGIN, y: 19, font: regular, size: 8 });
+        page.drawLine({
+          start: { x: MARGIN, y }, end: { x: PAGE_WIDTH - MARGIN, y }, thickness: 0.7, color: BLACK,
+        });
       }
 
       for (const [lineIndex, line] of title.entries()) {
-        page.drawText(line, { x: MARGIN, y: y - lineIndex * 10, font: bold, size: 9 });
+        page.drawText(line, { x: MARGIN, y: y - 12 - lineIndex * LINE_HEIGHT, font: bold, size: 10.5 });
       }
       for (const [lineIndex, line] of details.entries()) {
-        page.drawText(line, { x: MARGIN, y: y - (title.length + lineIndex) * 10, font: regular, size: 8 });
-      }
-
-      // pdf-lib checks sibling names on every insert, so keep fields grouped by page.
-      const fieldName = `Supervisor ${id}.Page ${pageNumber}.Session ${index + 1}`;
-      page.drawText('Remarks', { x: MARKING_X, y, font: bold, size: 8 });
-      const remarks = form.createTextField(`${fieldName}.Remarks`);
-      remarks.enableMultiline();
-      remarks.addToPage(page, {
-        x: MARKING_X, y: y - 34, width: PAGE_WIDTH - MARGIN - MARKING_X, height: 29,
-        borderColor: BORDER, borderWidth: 0.7, font: regular,
-      });
-      remarks.setFontSize(9);
-      page.drawText('Grade (tick one)', { x: MARKING_X, y: y - 51, font: bold, size: 8 });
-      for (const [gradeIndex, { grade }] of VIVA_GRADE_SCALE.entries()) {
-        const x = MARKING_X + 64 + gradeIndex * 29;
-        const checkbox = form.createCheckBox(`${fieldName}.Grade ${grade}`);
-        checkbox.addToPage(page, {
-          x, y: y - 53, width: 9, height: 9, borderColor: BORDER, borderWidth: 0.7,
+        page.drawText(line, {
+          x: MARGIN, y: y - 12 - (title.length + lineIndex) * LINE_HEIGHT, font: regular, size: 9.5,
         });
-        // Identical boxes can share their checked and unchecked graphics.
-        const widget = checkbox.acroField.getWidgets()[0];
-        const appearance = widget.AP();
-        if (gradeAppearances && appearance) {
-          widget.setAppearances(gradeAppearances);
-          for (const state of appearance.values()) {
-            if (!(state instanceof PDFDict)) continue;
-            for (const drawing of state.values()) {
-              if (drawing instanceof PDFRef) pdf.context.delete(drawing);
-            }
-          }
-        } else {
-          gradeAppearances = appearance;
-        }
-        page.drawText(grade, { x: x + 12, y: y - 51, font: regular, size: 8 });
       }
-
+      page.drawRectangle({
+        x: REMARK_X, y: y - height + 4, width: PAGE_WIDTH - MARGIN - REMARK_X, height: height - 8,
+        borderColor: BLACK, borderWidth: 0.65,
+      });
+      for (const [gradeIndex] of VIVA_GRADE_SCALE.entries()) {
+        page.drawRectangle({
+          x: GRADE_X + gradeIndex * GRADE_PITCH, y: y - (height + GRADE_SIZE) / 2,
+          width: GRADE_SIZE, height: GRADE_SIZE, borderColor: BLACK, borderWidth: 0.65,
+        });
+      }
       y -= height;
-      rows += 1;
+      page.drawLine({
+        start: { x: MARGIN, y }, end: { x: PAGE_WIDTH - MARGIN, y }, thickness: 0.35, color: BLACK,
+      });
     }
   }
 
