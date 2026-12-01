@@ -195,7 +195,6 @@ type ScheduleReservation = {
 type AutomaticSchedulePanel = {
   id: string;
   examinerIds: string[];
-  locationLabel: string;
 };
 
 type AutomaticScheduleProject = {
@@ -443,8 +442,8 @@ export function parseVivaAutomaticScheduleSaveInput(value: unknown):
 
   const roundId = asObjectId(value.roundId);
   if (!roundId) return { success: false, error: 'Choose a valid Viva round.' };
-  if (value.schedules.length === 0 || value.schedules.length > MAX_AUTOMATIC_SCHEDULE_ENTRIES) {
-    return { success: false, error: 'Provide between 1 and 1,000 Viva schedule entries.' };
+  if (value.schedules.length > MAX_AUTOMATIC_SCHEDULE_ENTRIES) {
+    return { success: false, error: 'Provide at most 1,000 Viva schedule entries.' };
   }
 
   const schedules = value.schedules.flatMap((candidate) => {
@@ -472,7 +471,7 @@ export function parseVivaAutomaticScheduleSaveInput(value: unknown):
     || new Set(panelRooms.map(({ panelId }) => panelId)).size !== panelRooms.length
     || !schedules.every((schedule) => panelRooms.some(({ panelId }) => panelId === schedule.panelId))
   ) {
-    return { success: false, error: 'Every scheduled panel needs one valid fixed room.' };
+    return { success: false, error: 'Every scheduled panel needs one valid room assignment.' };
   }
 
   return { success: true, input: { roundId, panelRooms, schedules } };
@@ -862,7 +861,7 @@ export async function swapVivaSessionPanels(
         [reservationFromScheduleContext(secondInput, secondValidation.context)]
       );
       if (pairConflict) return { success: false, reason: 'invalid', error: pairConflict };
-      if (!await reserveScheduleChange(firstValidation.context, session)) {
+      if (!await reserveScheduleChange(firstValidation.context.round, session)) {
         return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before swapping panels.' };
       }
 
@@ -916,13 +915,13 @@ export async function swapVivaSessionPanels(
   }
 }
 
-async function reserveScheduleChange(context: ScheduleContext, session: ClientSession): Promise<boolean> {
-  const revision = asVersion(context.round.scheduleRevision) || 0;
+async function reserveScheduleChange(round: VivaRoundRecord, session: ClientSession): Promise<boolean> {
+  const revision = asVersion(round.scheduleRevision) || 0;
   const revisionFilter = revision === 0
     ? { $or: [{ scheduleRevision: 0 }, { scheduleRevision: { $exists: false } }] }
     : { scheduleRevision: revision };
   const reservedRound = await VivaRound.findOneAndUpdate(
-    { _id: context.round._id, ...revisionFilter },
+    { _id: round._id, ...revisionFilter },
     { $inc: { scheduleRevision: 1 } },
     { session }
   ).lean<VivaRoundRecord | null>();
@@ -1163,57 +1162,18 @@ function shuffled<T>(values: readonly T[]): T[] {
   return next;
 }
 
-async function previewPanelRooms(
+function previewPanelRooms(
   panels: readonly AutomaticSchedulePanel[],
   rooms: readonly VivaScheduleAvailabilityInput[]
-): Promise<{ success: true; panelRooms: VivaAutomaticSchedulePreview['panelRooms'] } | { success: false; error: string }> {
-  const sessions = await VivaSession.find({
-    panelId: { $in: panels.map((panel) => panel.id) },
-    scheduledAt: { $type: 'date' },
-  })
-    .select('panelId locationLabel')
-    .lean<VivaSessionRecord[]>();
-  const historicalRoomsByPanel = new Map<string, string[]>();
-  for (const session of sessions) {
-    const room = asLocationLabel(session.locationLabel);
-    if (!room) continue;
-    const panelId = String(session.panelId);
-    historicalRoomsByPanel.set(panelId, [...(historicalRoomsByPanel.get(panelId) || []), room]);
-  }
-
+): { success: true; panelRooms: VivaAutomaticSchedulePreview['panelRooms'] } | { success: false; error: string } {
   const panelRooms = new Map<string, string>();
-  for (const panel of panels) {
-    const currentRoom = asLocationLabel(panel.locationLabel);
-    const historicalRooms = [...new Map(
-      (historicalRoomsByPanel.get(panel.id) || []).map((room) => [roomKey(room), room])
-    ).values()];
-    if (historicalRooms.length > 1) {
-      return {
-        success: false,
-        error: 'An existing panel has sessions in more than one room. Resolve its room history before scheduling again.',
-      };
-    }
-    if (currentRoom && historicalRooms.length > 0 && roomKey(currentRoom) !== roomKey(historicalRooms[0])) {
-      return {
-        success: false,
-        error: 'An existing panel room does not match its scheduled sessions. Resolve the room history before scheduling again.',
-      };
-    }
-    const fixedRoom = currentRoom || historicalRooms[0];
-    if (fixedRoom) panelRooms.set(panel.id, fixedRoom);
-  }
-
   const validPanelIds = new Set(panels.map((panel) => panel.id));
   for (const { locationLabel, panelIds = [] } of rooms) {
     for (const panelId of panelIds) {
       if (!validPanelIds.has(panelId)) {
         return { success: false, error: 'A selected panel is unavailable for this Viva round.' };
       }
-      const fixedRoom = panelRooms.get(panelId);
-      if (fixedRoom && roomKey(fixedRoom) !== roomKey(locationLabel)) {
-        return { success: false, error: 'A selected panel room is already fixed and cannot be changed.' };
-      }
-      if (!fixedRoom) panelRooms.set(panelId, locationLabel);
+      panelRooms.set(panelId, locationLabel);
     }
   }
 
@@ -1223,7 +1183,7 @@ async function previewPanelRooms(
     const assigned = [...panelRooms.values()].filter((room) => roomKey(room) === roomKey(locationLabel)).length;
     const needed = panelCount - assigned;
     if (needed < 0 || needed > remainingPanels.length) {
-      return { success: false, error: `${locationLabel} cannot fit that panel count. Check the selected, fixed, and available panels.` };
+      return { success: false, error: `${locationLabel} cannot fit that panel count. Check the selected and available panels.` };
     }
     for (const panel of remainingPanels.splice(0, needed)) panelRooms.set(panel.id, locationLabel);
   }
@@ -1271,7 +1231,7 @@ export async function previewAutomaticVivaSchedule(
   const projectIds = asIdList(round.projectIds);
   const [projects, panels, scheduledAttempts, existingReservations] = await Promise.all([
     Project.find({ _id: { $in: projectIds } }).select('_id supervisorId members').lean<ProjectRecord[]>(),
-    VivaPanel.find({ roundId: input.roundId }).select('_id examinerIds panelAdminId locationLabel').lean<VivaPanelRecord[]>(),
+    VivaPanel.find({ roundId: input.roundId }).select('_id examinerIds panelAdminId').lean<VivaPanelRecord[]>(),
     VivaSession.find({ roundId: input.roundId, cancelledAt: null }).select('projectId panelId').lean<VivaSessionRecord[]>(),
     readExistingScheduleReservations(slots[0].scheduledAt, slots[slots.length - 1].vivaEndsAt),
   ]);
@@ -1313,13 +1273,12 @@ export async function previewAutomaticVivaSchedule(
     return [{
       id: panelId,
       examinerIds,
-      locationLabel: asLocationLabel(panel.locationLabel) || '',
     }];
   });
   if (validPanels.length === 0) {
     return { success: false, reason: 'invalid', error: 'No valid Viva panel is available.' };
   }
-  const panelRooms = await previewPanelRooms(validPanels, input.availability);
+  const panelRooms = previewPanelRooms(validPanels, input.availability);
   if (!panelRooms.success) return { success: false, reason: 'invalid', error: panelRooms.error };
   if (panelRooms.panelRooms.length === 0) {
     return { success: false, reason: 'invalid', error: 'Assign at least one Viva panel to a room.' };
@@ -1416,16 +1375,9 @@ export async function previewAutomaticVivaSchedule(
 async function validateAutomaticScheduleBatch(
   input: VivaAutomaticScheduleSaveInput,
   session: ClientSession,
-  roundToConfirm?: VivaRoundRecord
+  round: VivaRoundRecord
 ): Promise<{ success: true; contexts: ScheduleContext[] } | { success: false; error: string }> {
-  const round = roundToConfirm ?? await VivaRound.findById(input.roundId)
-    .select('_id projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleRevision confirmedAt')
-    .session(session)
-    .lean<VivaRoundRecord | null>();
-  if (!round) {
-    return { success: false, error: 'The selected Viva round, team, or panel no longer exists.' };
-  }
-  if (round.confirmedAt) return { success: false, error: 'This Viva round is confirmed and cannot be scheduled.' };
+  if (input.schedules.length === 0) return { success: true, contexts: [] };
 
   const targetPanelSize = Number(round.targetPanelSize);
   const minimumPanelSize = Number(round.minimumPanelSize);
@@ -1554,78 +1506,40 @@ async function validateAutomaticScheduleBatch(
 async function persistAutomaticPanelRooms(
   input: VivaAutomaticScheduleSaveInput,
   session: ClientSession
-): Promise<string | null> {
-  const panelIds = input.panelRooms.map(({ panelId }) => panelId);
-  const panels = await VivaPanel.find({ _id: { $in: panelIds }, roundId: input.roundId })
-    .select('_id locationLabel')
-    .session(session)
-    .lean<VivaPanelRecord[]>();
-  const historicalSessions = await VivaSession.find({
-    panelId: { $in: panelIds },
-    scheduledAt: { $type: 'date' },
-  })
-    .select('panelId locationLabel')
-    .session(session)
-    .lean<VivaSessionRecord[]>();
-  if (panels.length !== panelIds.length) {
-    return 'One or more scheduled panels no longer belongs to this Viva round.';
+): Promise<VivaScheduleDto[]> {
+  const panels = await VivaPanel.find({
+    _id: { $in: input.panelRooms.map(({ panelId }) => panelId) },
+    roundId: input.roundId,
+  }).select('_id locationLabel').session(session).lean<VivaPanelRecord[]>();
+  if (panels.length !== input.panelRooms.length) {
+    throw new VivaAutomaticScheduleAbort('invalid', 'One or more scheduled panels no longer belong to this Viva round.');
   }
 
-  const panelsById = new Map(panels.map((panel) => [String(panel._id), panel]));
-  const historicalRoomsByPanel = new Map<string, string[]>();
-  for (const historicalSession of historicalSessions) {
-    const room = asLocationLabel(historicalSession.locationLabel);
-    if (!room) continue;
-    const panelId = String(historicalSession.panelId);
-    historicalRoomsByPanel.set(panelId, [...(historicalRoomsByPanel.get(panelId) || []), room]);
-  }
+  const roomsByPanelId = new Map(panels.map((panel) => [String(panel._id), panel.locationLabel]));
+  const updatedSchedules: VivaScheduleDto[] = [];
+  for (const { panelId, locationLabel } of input.panelRooms) {
+    if (roomsByPanelId.get(panelId) === locationLabel) continue;
 
-  for (const panelRoom of input.panelRooms) {
-    const panel = panelsById.get(panelRoom.panelId);
-    if (!panel) return 'One or more scheduled panels no longer belongs to this Viva round.';
-
-    const persistedRoom = asLocationLabel(panel.locationLabel);
-    const historicalRooms = [...new Map(
-      (historicalRoomsByPanel.get(panelRoom.panelId) || []).map((room) => [roomKey(room), room])
-    ).values()];
-    if (historicalRooms.length > 1) {
-      return 'An existing panel has sessions in more than one room. Resolve its room history before scheduling again.';
+    const filter = { roundId: input.roundId, panelId, cancelledAt: null, scheduledAt: { $type: 'date' }, locationLabel: { $ne: locationLabel } };
+    const sessions = await VivaSession.find(filter)
+      .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt locationLabel version')
+      .session(session).lean<VivaSessionRecord[]>();
+    if (sessions.some(({ startedAt, completedAt }) => startedAt || completedAt)) {
+      throw new VivaAutomaticScheduleAbort('invalid', 'A panel room cannot change after one of its Viva sessions has started.');
     }
-    const expectedRoom = persistedRoom || historicalRooms[0] || panelRoom.locationLabel;
-    if (
-      roomKey(expectedRoom) !== roomKey(panelRoom.locationLabel)
-      || (persistedRoom && historicalRooms[0] && roomKey(persistedRoom) !== roomKey(historicalRooms[0]))
-    ) {
-      return 'A panel room is already fixed and cannot be changed.';
-    }
+    await VivaPanel.updateOne({ _id: panelId }, { $set: { locationLabel } }, { session, runValidators: true });
+    if (sessions.length === 0) continue;
 
-    if (!persistedRoom) {
-      const write = await VivaPanel.updateOne(
-        {
-          _id: panelRoom.panelId,
-          roundId: input.roundId,
-          $or: [
-            { locationLabel: '' },
-            { locationLabel: null },
-            { locationLabel: { $exists: false } },
-          ],
-        },
-        { $set: { locationLabel: expectedRoom } },
-        { session, runValidators: true }
-      );
-      if (write.modifiedCount === 0) {
-        const current = await VivaPanel.findById(panelRoom.panelId)
-          .select('locationLabel')
-          .session(session)
-          .lean<VivaPanelRecord | null>();
-        if (!current || roomKey(asLocationLabel(current.locationLabel) || '') !== roomKey(expectedRoom)) {
-          return 'Another administrator changed a panel room. Generate a fresh schedule draft.';
-        }
-      }
+    await VivaSession.updateMany(filter, { $set: { locationLabel }, $inc: { version: 1 } }, { session, runValidators: true });
+    for (const scheduledSession of sessions) {
+      const schedule = toScheduleDto({
+        ...scheduledSession, locationLabel, version: (asVersion(scheduledSession.version) ?? 0) + 1,
+      });
+      if (!schedule) throw new VivaAutomaticScheduleAbort('invalid', 'An existing Viva session has incomplete schedule details.');
+      updatedSchedules.push(schedule);
     }
   }
-
-  return null;
+  return updatedSchedules;
 }
 
 export class VivaAutomaticScheduleAbort extends Error {
@@ -1640,19 +1554,28 @@ export async function saveAutomaticVivaSchedule(
   session: ClientSession,
   roundToConfirm?: VivaRoundRecord
 ): Promise<VivaScheduleDto[]> {
-  const panelRoomError = await persistAutomaticPanelRooms(input, session);
-  if (panelRoomError) throw new VivaAutomaticScheduleAbort('invalid', panelRoomError);
+  const round = roundToConfirm ?? await VivaRound.findById(input.roundId)
+    .select('_id projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleRevision confirmedAt')
+    .session(session)
+    .lean<VivaRoundRecord | null>();
+  if (!round) throw new VivaAutomaticScheduleAbort('invalid', 'This Viva round no longer exists.');
+  if (round.confirmedAt) {
+    throw new VivaAutomaticScheduleAbort('invalid', 'This Viva round is confirmed and cannot be scheduled.');
+  }
 
-  const validation = await validateAutomaticScheduleBatch(input, session, roundToConfirm);
+  const updatedSchedules = await persistAutomaticPanelRooms(input, session);
+  const validation = await validateAutomaticScheduleBatch(input, session, round);
   if (!validation.success) throw new VivaAutomaticScheduleAbort('invalid', validation.error);
 
   // Draft confirmation updates the same schedule revision in this transaction.
-  if (!roundToConfirm && !await reserveScheduleChange(validation.contexts[0], session)) {
+  if (!roundToConfirm && !await reserveScheduleChange(round, session)) {
     throw new VivaAutomaticScheduleAbort(
       'concurrent-change',
       'Another administrator changed this schedule. Generate a fresh draft before saving.'
     );
   }
+
+  if (input.schedules.length === 0) return updatedSchedules;
 
   const savedSessions = await VivaSession.insertMany(
     input.schedules.map((scheduleInput, index) => ({
@@ -1691,7 +1614,7 @@ export async function saveAutomaticVivaSchedule(
     return schedule;
   });
 
-  return schedules;
+  return [...updatedSchedules, ...schedules];
 }
 
 export async function applyAutomaticVivaSchedule(
@@ -1888,7 +1811,7 @@ export async function scheduleVivaSession(
     return await withVivaTransaction(async (session) => {
       const validation = await validateSchedule(input, session);
       if (!validation.success) return { success: false, reason: 'invalid', error: validation.error };
-      if (!await reserveScheduleChange(validation.context, session)) {
+      if (!await reserveScheduleChange(validation.context.round, session)) {
         return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
       }
 
@@ -1942,7 +1865,7 @@ export async function rescheduleVivaSession(
 
       const validation = await validateSchedule(input, session, sessionId);
       if (!validation.success) return { success: false, reason: 'invalid', error: validation.error };
-      if (!await reserveScheduleChange(validation.context, session)) {
+      if (!await reserveScheduleChange(validation.context.round, session)) {
         return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
       }
 

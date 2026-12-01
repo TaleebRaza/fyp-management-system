@@ -13,6 +13,7 @@ const [
   { default: VivaSession },
   { default: VivaAuditEvent },
   { applyAutomaticVivaSchedule, parseVivaAutomaticScheduleInput, previewAutomaticVivaSchedule, scheduleVivaSession },
+  { confirmVivaRound },
 ] = await Promise.all([
   importTypeScriptModuleWithDependencies('models/User.ts'),
   importTypeScriptModuleWithDependencies('models/Project.ts'),
@@ -21,6 +22,7 @@ const [
   importTypeScriptModuleWithDependencies('models/VivaSession.ts'),
   importTypeScriptModuleWithDependencies('models/VivaAuditEvent.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts'),
+  importTypeScriptModuleWithDependencies('lib/vivaRoundAdmin.ts'),
 ]);
 
 function availability(roundId, startsAt, endsAt) {
@@ -283,11 +285,11 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
     const configured = await previewAutomaticVivaSchedule(configuredInput);
     assert.equal(configured.success, true, configured.error);
     assert.deepEqual(configured.draft.panelRooms, [
-      { panelId: String(firstPanel._id), locationLabel: 'Lab 3' },
+      { panelId: String(firstPanel._id), locationLabel: 'lab 3' },
       { panelId: String(secondPanel._id), locationLabel: 'Lab 4' },
     ]);
     const csIds = [alpha, beta, gamma].map((project) => String(project._id));
-    const reserved = configured.draft.scheduled.filter((entry) => entry.locationLabel === 'Lab 3');
+    const reserved = configured.draft.scheduled.filter((entry) => entry.locationLabel === reservedRoom.locationLabel);
     assert.equal(reserved.length, 2);
     assert.ok(reserved.every((entry) => csIds.includes(entry.projectId)));
     assert.ok(configured.draft.scheduled.some((entry) => entry.locationLabel === 'Lab 4' && csIds.includes(entry.projectId)));
@@ -299,12 +301,12 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
 
     assert.ok(configured.draft.scheduled.some((entry) => entry.locationLabel === 'Lab 4' && entry.projectId === String(delta._id)));
 
-    const moveFixedPanel = await previewAutomaticVivaSchedule({
+    const movePanel = await previewAutomaticVivaSchedule({
       ...configuredInput,
       availability: [reservedRoom, { ...overflowRoom, panelIds: [String(firstPanel._id)] }],
     });
-    assert.equal(moveFixedPanel.success, false);
-    assert.match(moveFixedPanel.error, /already fixed/);
+    assert.equal(movePanel.success, true, movePanel.error);
+    assert.ok(movePanel.draft.panelRooms.some((room) => room.panelId === String(firstPanel._id) && room.locationLabel === 'Lab 4'));
 
     const exactCounts = await previewAutomaticVivaSchedule({
       ...configuredInput,
@@ -404,6 +406,39 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
     assert.equal(staleApply.reason, 'invalid');
     assert.match(staleApply.error, /already has a Viva attempt/);
     assert.equal(await VivaSession.countDocuments({}), 7);
+
+    const roomOnly = await previewAutomaticVivaSchedule({
+      roundId: String(round._id),
+      availability: [{ ...overflowRoom, panelCount: 1, panelIds: [String(firstPanel._id)] }],
+    });
+    assert.equal(roomOnly.success, true, roomOnly.error);
+    assert.equal(roomOnly.draft.scheduled.length, 0);
+    const savedRoom = await applyAutomaticVivaSchedule(automaticSaveInput(roomOnly.draft), actor);
+    assert.equal(savedRoom.success, true, savedRoom.error);
+    assert.equal((await VivaPanel.findById(firstPanel._id).lean()).locationLabel, 'Lab 4');
+    const firstPanelSessions = await VivaSession.find({ panelId: firstPanel._id, cancelledAt: null }).lean();
+    assert.equal(savedRoom.schedules.length, firstPanelSessions.length);
+    assert.ok(firstPanelSessions.every(({ locationLabel, version }) => locationLabel === 'Lab 4' && version === 1));
+    const existingSession = firstPanelSessions.find(({ projectId }) => String(projectId) === String(existing._id));
+    assert.equal(existingSession.scheduledAt.toISOString(), '2026-11-10T10:00:00.000Z');
+    assert.equal((await VivaSession.findById(applied.schedules[0].id).lean()).locationLabel, 'Lab 3');
+    assert.equal(await VivaSession.countDocuments({}), 7);
+
+    const confirmed = await confirmVivaRound(String(round._id), actor, undefined, {
+      roundId: String(round._id),
+      panelRooms: [{ panelId: String(firstPanel._id), locationLabel: 'Lab 5' }],
+      schedules: [],
+    });
+    assert.equal(confirmed.success, true, confirmed.error);
+    assert.ok(confirmed.schedules.every(({ locationLabel }) => locationLabel === 'Lab 5'));
+    const rejectedMove = await applyAutomaticVivaSchedule({
+      roundId: String(round._id),
+      panelRooms: [{ panelId: String(firstPanel._id), locationLabel: 'Lab 6' }],
+      schedules: [],
+    }, actor);
+    assert.equal(rejectedMove.success, false);
+    assert.match(rejectedMove.error, /confirmed/);
+    assert.equal((await VivaPanel.findById(firstPanel._id).lean()).locationLabel, 'Lab 5');
 
     await mongoose.connection.dropDatabase();
     await Promise.all([

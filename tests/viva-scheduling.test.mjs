@@ -112,6 +112,11 @@ test('requires one fixed room for every automatically scheduled panel', () => {
     { panelId: firstPanelId, locationLabel: 'Lab 3' },
     { panelId: secondPanelId, locationLabel: 'Lab 3' },
   ]);
+  assert.equal(parseVivaAutomaticScheduleSaveInput({
+    roundId,
+    panelRooms: [{ panelId: firstPanelId, locationLabel: 'Lab 4' }],
+    schedules: [],
+  }).success, true);
 });
 
 test('validates automatic room counts, programs, and unique explicit panel assignments', () => {
