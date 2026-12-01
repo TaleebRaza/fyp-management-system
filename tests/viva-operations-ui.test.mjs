@@ -16,6 +16,7 @@ test('admin Viva UI exposes program requirements and accessible panel swapping',
   assert.match(roundSetup, /missing \{shortage\.missing\}/);
   assert.match(schedule, /action: 'swap-session-panels'/);
   assert.match(schedule, /<Select\s+aria-label=\{`Swap panel for /);
+  assert.match(schedule, /<option key=\{target\.id\} value=\{target\.id\}>\s*Panel \{panelNumberById\.get\(target\.panelId\) \|\| '—'\} - \{target\.locationLabel\}\s*<\/option>/);
   assert.doesNotMatch(schedule, /draggable=|Swap here/);
 });
 

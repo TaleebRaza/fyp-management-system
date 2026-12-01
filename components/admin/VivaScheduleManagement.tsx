@@ -238,7 +238,12 @@ export default function VivaScheduleManagement({
   );
   const scheduledProjectIds = new Set(roundSchedules.filter(({ phase }) => phase !== 'cancelled').map(({ projectId }) => projectId));
   const hasSchedule = scheduledProjectIds.size > 0;
-  const scheduledPanelIds = new Set(roundSchedules.filter(({ phase }) => phase === 'scheduled').map(({ panelId }) => panelId));
+  const swapTargetsByPanel = new Map<string, VivaScheduleDto>();
+  for (const schedule of roundSchedules) {
+    if (schedule.phase === 'scheduled' && !swapTargetsByPanel.has(schedule.panelId)) {
+      swapTargetsByPanel.set(schedule.panelId, schedule);
+    }
+  }
   const disabled = Boolean(round.confirmedAt) || isRoundSaving || busy !== null;
   const rooms = roomList(availability.rooms);
   const programs = [...new Set(roundTeams.map((team) => team.program).filter((program) => Object.hasOwn(PROGRAM_MAP, program)))].sort();
@@ -681,7 +686,7 @@ export default function VivaScheduleManagement({
       <DashboardPanel>
         <SectionHeader
           title="Scheduled sessions"
-          description="Choose another panel and time from a project’s dropdown to swap the two Viva slots."
+          description="Choose a panel from a project’s dropdown to swap with that panel’s earliest unstarted Viva slot."
           action={hasSchedule && (
             <Button variant="outline" onClick={() => void downloadMarkingPdf()} disabled={busy !== null}>
               {busy === 'download' ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
@@ -713,6 +718,7 @@ export default function VivaScheduleManagement({
                     {schedule.phase === 'scheduled' ? (
                       <Select
                         aria-label={`Swap panel for ${teamsById.get(schedule.projectId)?.title || 'this project'}`}
+                        className="min-w-32"
                         value=""
                         onFocus={() => setOpenSwapId(schedule.id)}
                         onPointerDown={() => setOpenSwapId(schedule.id)}
@@ -720,16 +726,14 @@ export default function VivaScheduleManagement({
                         onChange={(event) => {
                           if (event.target.value) void swapPanels(schedule.id, event.target.value);
                         }}
-                        disabled={busy !== null || scheduledPanelIds.size < 2}
+                        disabled={busy !== null || swapTargetsByPanel.size < 2}
                       >
                         <option value="">Panel {panelNumberById.get(schedule.panelId) || '—'}</option>
-                        {openSwapId === schedule.id && roundSchedules
-                          .filter((target) => target.phase === 'scheduled' && target.panelId !== schedule.panelId)
+                        {openSwapId === schedule.id && [...swapTargetsByPanel.values()]
+                          .filter((target) => target.panelId !== schedule.panelId)
                           .map((target) => (
                             <option key={target.id} value={target.id}>
                               Panel {panelNumberById.get(target.panelId) || '—'} - {target.locationLabel}
-                              {' · '}{teamsById.get(target.projectId)?.title || 'Unavailable team'}
-                              {' · '}{formatLocalTime(target.scheduledAt)}
                             </option>
                           ))}
                       </Select>
