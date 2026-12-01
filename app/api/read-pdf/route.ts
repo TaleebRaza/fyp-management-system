@@ -1,7 +1,8 @@
-// Replace entire file with:
 import { NextRequest, NextResponse } from 'next/server';
+import { isObjectIdOrHexString } from 'mongoose';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import Project from '../../../models/Project';
 import { BUCKET_NAME, getS3Client } from '../../../lib/s3-client';
 import { requireCurrentUser } from '../../../lib/security/auth';
 import { canAccessStoredObject } from '../../../lib/security/storage';
@@ -14,11 +15,25 @@ export async function GET(req: NextRequest) {
       return new NextResponse('Unauthorized: You must be logged in to view secure university documents.', { status: 401 });
     }
 
-    const key = normalizeStorageKey(req.nextUrl.searchParams.get('url'));
-    if (!key) return new NextResponse('Missing or invalid document URL', { status: 400 });
+    const vivaSessionId = req.nextUrl.searchParams.get('vivaSessionId');
+    let key: string | null;
+    if (vivaSessionId !== null) {
+      key = currentUser.role === 'supervisor'
+        ? await findActiveVivaPdfKey(vivaSessionId, currentUser.id)
+        : null;
+      if (!key) {
+        return new NextResponse('No PDF is available for this active Viva.', {
+          status: 404,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      }
+    } else {
+      key = normalizeStorageKey(req.nextUrl.searchParams.get('url'));
+      if (!key) return new NextResponse('Missing or invalid document URL', { status: 400 });
 
-    if (!await canAccessStoredObject(currentUser, key)) {
-      return new NextResponse('File not found or access denied', { status: 404 });
+      if (!await canAccessStoredObject(currentUser, key)) {
+        return new NextResponse('File not found or access denied', { status: 404 });
+      }
     }
 
     const command = new GetObjectCommand({
@@ -45,4 +60,21 @@ export async function GET(req: NextRequest) {
     console.error('Error fetching private blob:', error instanceof Error ? error.message : 'Unknown error');
     return new NextResponse('File not found or access denied', { status: 404 });
   }
+}
+
+async function findActiveVivaPdfKey(sessionId: string, supervisorId: string) {
+  if (!isObjectIdOrHexString(sessionId)) return null;
+
+  const { default: VivaSession } = await import('../../../models/VivaSession');
+  const session = await VivaSession.findOne({
+    _id: sessionId,
+    startedAt: { $type: 'date' },
+    completedAt: null,
+    cancelledAt: null,
+    'panelSnapshot.panelAdmin.userId': supervisorId,
+  }).select('projectId').lean();
+  if (!session) return null;
+
+  const project = await Project.findById(session.projectId).select('pdfUrl').lean();
+  return normalizeStorageKey(project?.pdfUrl ?? null);
 }

@@ -209,3 +209,76 @@ test('assigned status pages shortlist projects, retain canonical checks and omit
   assert.equal((await route.GET(req('?status=Pending&page=2'))).status, 400);
   assert.equal(calls.length, 2);
 });
+
+test('the active Viva PDF link signs the current team document only for the assigned panel admin', async () => {
+  const sessionId = '507f1f77bcf86cd799439011';
+  const projectId = '507f1f77bcf86cd799439012';
+  const adminId = '507f1f77bcf86cd799439013';
+  const user = { id: adminId, role: 'supervisor' };
+  const session = {
+    _id: sessionId, projectId, startedAt: new Date(), completedAt: null, cancelledAt: null,
+    'panelSnapshot.panelAdmin.userId': adminId,
+    projectSnapshot: { pdfUrl: 'proposals/team/old.pdf' },
+  };
+  let pdfUrl = 'proposals/team/latest.pdf';
+  const signedKeys = [];
+  let projectReads = 0;
+  const route = await loadModule('app/api/read-pdf/route.ts', {
+    'next/server': await import('next/server.js'),
+    mongoose: await import('mongoose'),
+    '/models/VivaSession': {
+      findOne: (filter) => ({
+        select: () => ({
+          lean: async () => Object.entries(filter).every(([key, value]) => (
+            value?.$type === 'date' ? session[key] instanceof Date : session[key] === value
+          )) ? session : null,
+        }),
+      }),
+    },
+    '/models/Project': {
+      findById: (id) => ({
+        select: () => ({
+          lean: async () => {
+            projectReads += 1;
+            return id === projectId ? { pdfUrl } : null;
+          },
+        }),
+      }),
+    },
+    '/security/auth': { requireCurrentUser: async () => user },
+    '/security/storage': { canAccessStoredObject: async () => false },
+    '/storageValidation': await importTypeScriptModule('lib/storageValidation.ts'),
+    '/s3-client': { BUCKET_NAME: 'test', getS3Client: () => ({}) },
+    '@aws-sdk/client-s3': { GetObjectCommand: class { constructor(input) { this.input = input; } } },
+    '@aws-sdk/s3-request-presigner': {
+      getSignedUrl: async (_client, { input }) => {
+        signedKeys.push(input.Key);
+        return `https://storage.example.test/${input.Key}`;
+      },
+    },
+  });
+  const click = () => route.GET(request(`?vivaSessionId=${sessionId}`));
+  const first = await click();
+  assert.equal(first.status, 307);
+  assert.equal(first.headers.get('location'), `https://storage.example.test/${pdfUrl}`);
+  assert.match(first.headers.get('cache-control'), /no-store/);
+  pdfUrl = 'proposals/team/replacement.pdf';
+  assert.equal((await click()).headers.get('location'), `https://storage.example.test/${pdfUrl}`);
+
+  user.id = '507f1f77bcf86cd799439014';
+  assert.equal((await click()).status, 404);
+  user.id = adminId;
+  user.role = 'student';
+  assert.equal((await click()).status, 404);
+  user.role = 'supervisor';
+  session.completedAt = new Date();
+  assert.equal((await click()).status, 404);
+  session.completedAt = null;
+  session.cancelledAt = new Date();
+  assert.equal((await click()).status, 404);
+  session.cancelledAt = null;
+  session.startedAt = null;
+  assert.equal((await click()).status, 404);
+  assert.equal(projectReads, 2);
+  assert.deepEqual(signedKeys, ['proposals/team/latest.pdf', 'proposals/team/replacement.pdf']);
+});

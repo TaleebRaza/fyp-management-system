@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, Play, RefreshCw, Save, XCircle } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Save, XCircle } from 'lucide-react';
 
 import type { VivaPersonDto, VivaSessionWorkspaceDto } from '../../lib/vivaSessionDashboard';
 import { Badge, Button, DashboardPanel, Dialog, SectionHeader, Select } from '../ui';
@@ -392,6 +392,17 @@ export default function VivaSessionWorkspace() {
                 <dd className="mt-1 text-[var(--color-text)]">{session.panel.members.map((member) => member.name).join(', ')}</dd>
               </div>
             </dl>
+            {session.phase === 'running' && session.canManage && (
+              <a
+                href={`/api/read-pdf?vivaSessionId=${encodeURIComponent(session.id)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-4 inline-flex items-center gap-2 rounded-md text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4"
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+                Open latest team PDF
+              </a>
+            )}
             {session.phase === 'scheduled' && session.canManage && (
               <div className="mt-6 flex justify-end">
                 <Button onClick={() => void startSession(session.id)} disabled={busy}>
