@@ -238,11 +238,13 @@ export default function VivaScheduleManagement({
   );
   const scheduledProjectIds = new Set(roundSchedules.filter(({ phase }) => phase !== 'cancelled').map(({ projectId }) => projectId));
   const hasSchedule = scheduledProjectIds.size > 0;
-  const swapTargetsByPanel = new Map<string, VivaScheduleDto>();
-  for (const schedule of roundSchedules) {
-    if (schedule.phase === 'scheduled' && !swapTargetsByPanel.has(schedule.panelId)) {
-      swapTargetsByPanel.set(schedule.panelId, schedule);
-    }
+  const swappableSchedules = roundSchedules.filter(({ phase }) => phase === 'scheduled');
+  const swapTargetsByPanel = new Map<string, VivaScheduleDto[]>();
+  for (const schedule of swappableSchedules) {
+    if (schedule.id === openSwapId) continue;
+    const targets = swapTargetsByPanel.get(schedule.panelId) ?? [];
+    targets.push(schedule);
+    swapTargetsByPanel.set(schedule.panelId, targets);
   }
   const disabled = Boolean(round.confirmedAt) || isRoundSaving || busy !== null;
   const rooms = roomList(availability.rooms);
@@ -686,7 +688,7 @@ export default function VivaScheduleManagement({
       <DashboardPanel>
         <SectionHeader
           title="Scheduled sessions"
-          description="Choose a panel from a project’s dropdown to swap with that panel’s earliest unstarted Viva slot."
+          description="Choose a panel, room, and time from a project’s dropdown to swap the two Viva slots."
           action={hasSchedule && (
             <Button variant="outline" onClick={() => void downloadMarkingPdf()} disabled={busy !== null}>
               {busy === 'download' ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
@@ -726,15 +728,18 @@ export default function VivaScheduleManagement({
                         onChange={(event) => {
                           if (event.target.value) void swapPanels(schedule.id, event.target.value);
                         }}
-                        disabled={busy !== null || swapTargetsByPanel.size < 2}
+                        disabled={busy !== null || swappableSchedules.length < 2}
                       >
                         <option value="">Panel {panelNumberById.get(schedule.panelId) || '—'}</option>
-                        {openSwapId === schedule.id && [...swapTargetsByPanel.values()]
-                          .filter((target) => target.panelId !== schedule.panelId)
-                          .map((target) => (
-                            <option key={target.id} value={target.id}>
-                              Panel {panelNumberById.get(target.panelId) || '—'} - {target.locationLabel}
-                            </option>
+                        {openSwapId === schedule.id && [...swapTargetsByPanel]
+                          .map(([panelId, targets]) => (
+                            <optgroup key={panelId} label={`Panel ${panelNumberById.get(panelId) || '—'} - ${targets[0].locationLabel}`}>
+                              {targets.map((target) => (
+                                <option key={target.id} value={target.id}>
+                                  {formatLocalTime(target.scheduledAt)}
+                                </option>
+                              ))}
+                            </optgroup>
                           ))}
                       </Select>
                     ) : `Panel ${panelNumberById.get(schedule.panelId) || '—'}`}

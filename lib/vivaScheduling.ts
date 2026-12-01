@@ -812,9 +812,6 @@ export async function swapVivaSessionPanels(
       if (String(first.roundId) !== String(second.roundId)) {
         return { success: false, reason: 'invalid', error: 'Panels can only be swapped within the same Viva round.' };
       }
-      if (String(first.panelId) === String(second.panelId)) {
-        return { success: false, reason: 'invalid', error: 'These teams already have the same panel.' };
-      }
       if (
         first.startedAt instanceof Date
         || second.startedAt instanceof Date

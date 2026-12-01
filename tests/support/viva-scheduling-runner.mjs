@@ -199,6 +199,21 @@ export async function runVivaSchedulingIntegration(testDatabaseUri) {
     assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-panel-swapped' }), 2);
     await VivaSession.deleteOne({ _id: occupiedTargetPanel.schedule.id });
 
+    const movedToPrimary = swappedById.get(secondSchedule.schedule.id);
+    const samePanelSwap = await swapVivaSessionPanels({
+      first: { sessionId: movedToPrimary.id, version: movedToPrimary.version },
+      second: { sessionId: ownSupervisor.schedule.id, version: ownSupervisor.schedule.version },
+    }, actor);
+    assert.equal(samePanelSwap.success, true, samePanelSwap.error);
+    const samePanelById = new Map(samePanelSwap.schedules.map((schedule) => [schedule.id, schedule]));
+    assert.equal(samePanelById.get(movedToPrimary.id).scheduledAt, ownSupervisor.schedule.scheduledAt);
+    assert.equal(samePanelById.get(ownSupervisor.schedule.id).scheduledAt, movedToPrimary.scheduledAt);
+    assert.ok(samePanelSwap.schedules.every(({ panelId, locationLabel }) => (
+      panelId === String(primaryPanel._id) && locationLabel === 'Lab 3'
+    )));
+    const unchanged = await VivaSession.findById(firstSchedule.schedule.id).lean();
+    assert.equal(unchanged.scheduledAt.toISOString(), rescheduled.schedule.scheduledAt);
+
     const foreignRound = await VivaRound.create({
       name: 'Foreign round',
       targetPanelSize: 2,
