@@ -12,8 +12,9 @@ const [
   { default: VivaPanel },
   { default: VivaSession },
   { default: VivaAuditEvent },
-  { applyAutomaticVivaSchedule, parseVivaAutomaticScheduleInput, previewAutomaticVivaSchedule, scheduleVivaSession },
-  { confirmVivaRound },
+  { applyAutomaticVivaSchedule, getConfirmedVivaSchedulesForStudent, parseVivaAutomaticScheduleInput, previewAutomaticVivaSchedule, scheduleVivaSession },
+  { appendVivaSession, confirmVivaRound },
+  { startVivaSession },
 ] = await Promise.all([
   importTypeScriptModuleWithDependencies('models/User.ts'),
   importTypeScriptModuleWithDependencies('models/Project.ts'),
@@ -23,6 +24,7 @@ const [
   importTypeScriptModuleWithDependencies('models/VivaAuditEvent.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaRoundAdmin.ts'),
+  importTypeScriptModuleWithDependencies('lib/vivaSessionDashboard.ts'),
 ]);
 
 function availability(roundId, startsAt, endsAt) {
@@ -338,11 +340,11 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
       entry.panelId !== String(firstPanel._id) || entry.scheduledAt !== '2026-11-10T10:00:00.000Z'
     )));
 
-    const automaticSaveInput = (draft) => ({
-      roundId: String(round._id),
+    const automaticSaveInput = (draft, roundId = String(round._id)) => ({
+      roundId,
       panelRooms: draft.panelRooms,
       schedules: draft.scheduled.map((entry) => ({
-        roundId: String(round._id),
+        roundId,
         projectId: entry.projectId,
         panelId: entry.panelId,
         scheduledAt: new Date(entry.scheduledAt),
@@ -460,6 +462,81 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
     assert.equal(rejectedMove.success, false);
     assert.match(rejectedMove.error, /confirmed/);
     assert.equal((await VivaPanel.findById(firstPanel._id).lean()).locationLabel, 'Lab 5');
+    const legacyAppend = await appendVivaSession(
+      scheduleInput(String(round._id), String(alpha._id), String(firstPanel._id), '2040-04-12T10:00:00.000Z'),
+      actor
+    );
+    assert.equal(legacyAppend.success, false);
+    assert.match(legacyAppend.error, /original availability window/);
+
+    const lateRound = await VivaRound.create({
+      name: 'Late additions',
+      targetPanelSize: 2,
+      minimumPanelSize: 2,
+      vivaDurationMinutes: 30,
+      projectIds: [alpha._id],
+      examinerIds: [supervisorTwo._id, supervisorThree._id],
+    });
+    const latePanel = await VivaPanel.create({
+      roundId: lateRound._id,
+      examinerIds: lateRound.examinerIds,
+      panelAdminId: supervisorTwo._id,
+      locationLabel: 'Lab 3',
+    });
+    const latePreview = await previewAutomaticVivaSchedule(availability(
+      String(lateRound._id), '2040-04-12T09:00:00.000Z', '2040-04-12T10:30:00.000Z'
+    ));
+    assert.equal(latePreview.success, true, latePreview.error);
+    const lateSave = {
+      ...automaticSaveInput(latePreview.draft, String(lateRound._id)),
+      scheduleWindow: {
+        startsAt: new Date(latePreview.draft.scheduleWindow.startsAt),
+        endsAt: new Date(latePreview.draft.scheduleWindow.endsAt),
+      },
+    };
+    const lateDraft = await applyAutomaticVivaSchedule(lateSave, actor);
+    assert.equal(lateDraft.success, true, lateDraft.error);
+    const slot = (project, start) => scheduleInput(String(lateRound._id), String(project._id), String(latePanel._id), start);
+    const draftAppend = await appendVivaSession(slot(beta, '2040-04-12T09:30:00.000Z'), actor);
+    assert.equal(draftAppend.success, true, draftAppend.error);
+    assert.equal(draftAppend.schedule.vivaEndsAt, '2040-04-12T10:00:00.000Z');
+    const duplicate = await appendVivaSession(slot(beta, '2040-04-12T10:00:00.000Z'), actor);
+    assert.equal(duplicate.success, false);
+    assert.match(duplicate.error, /already has a Viva attempt/);
+    const lateConfirmation = await confirmVivaRound(String(lateRound._id), actor);
+    assert.equal(lateConfirmation.success, true, lateConfirmation.error);
+    const started = await startVivaSession(lateDraft.schedules[0].id, {
+      id: String(supervisorTwo._id), name: supervisorTwo.name, rollNo: supervisorTwo.rollNo,
+    }, new Date('2040-04-12T09:00:00.000Z'));
+    assert.equal(started.success, true, started.error);
+
+    const lateStudent = await User.create({
+      name: 'Late Viva student', email: 'late-viva@example.test', rollNo: 'F26-0113',
+      password: 'not-a-real-password', role: 'student', program: 'BSCS',
+    });
+    const newProject = await Project.create({
+      supervisorId: supervisorThree._id, members: [lateStudent._id], inviteCode: 'AUTOLT', title: 'Late project',
+    });
+    const earlierSlot = await appendVivaSession(slot(newProject, '2040-04-12T09:30:00.000Z'), actor);
+    assert.equal(earlierSlot.success, false);
+    assert.equal(earlierSlot.reason, 'concurrent-change');
+    const finalSlot = slot(newProject, '2040-04-12T10:00:00.000Z');
+    const previousSessions = await VivaSession.find({ roundId: lateRound._id }).sort('_id').lean();
+    const attempts = await Promise.all([
+      appendVivaSession(finalSlot, actor),
+      appendVivaSession(finalSlot, actor),
+    ]);
+    assert.equal(attempts.filter(result => result.success).length, 1);
+    const added = attempts.find(result => result.success);
+    assert.equal(added.schedule.vivaEndsAt, '2040-04-12T10:30:00.000Z');
+    assert.ok((await getConfirmedVivaSchedulesForStudent(String(lateStudent._id))).some(session => session.id === added.schedule.id));
+    const overflow = await appendVivaSession(slot(delta, '2040-04-12T10:30:00.000Z'), actor);
+    assert.equal(overflow.success, false);
+    assert.match(overflow.error, /end time/);
+    assert.deepEqual(await VivaSession.find({ _id: { $in: previousSessions.map(session => session._id) } }).sort('_id').lean(), previousSessions);
+    assert.equal(await VivaSession.countDocuments({ roundId: lateRound._id }), 3);
+    assert.equal(await VivaAuditEvent.countDocuments({ roundId: lateRound._id, event: 'session-scheduled' }), 3);
+    assert.deepEqual((await VivaRound.findById(lateRound._id).lean()).projectIds.map(String), [alpha, beta, newProject].map(project => String(project._id)));
 
     await mongoose.connection.dropDatabase();
     await Promise.all([
@@ -477,7 +554,7 @@ export async function runVivaAutomaticSchedulingIntegration(testDatabaseUri) {
       seededUsers: benchmark.seededUsers,
       seededTeams: benchmark.seededTeams,
       previewDurationMilliseconds: Math.round(benchmark.previewDurationMilliseconds),
-      verified: ['balanced-random-draft', 'shared-room-concurrency', 'fixed-panel-rooms', 'constrained-teams', 'insufficient-capacity', 'panel-eligibility', 'existing-bookings', 'atomic-concurrent-apply', 'stale-draft-revalidation', 'large-round-preview'],
+      verified: ['balanced-random-draft', 'shared-room-concurrency', 'fixed-panel-rooms', 'constrained-teams', 'insufficient-capacity', 'panel-eligibility', 'existing-bookings', 'atomic-concurrent-apply', 'stale-draft-revalidation', 'large-round-preview', 'late-append', 'ongoing-round-append', 'duplicate-and-stale-append', 'original-end-cutoff', 'missing-legacy-window'],
     }));
   } finally {
     if (mongoose.connection.readyState !== 0) {

@@ -113,6 +113,11 @@ function readRound(value: unknown): VivaRoundDto | null {
     projectIds,
     examinerIds,
     panelRevision,
+    scheduleRooms: stringList(value.scheduleRooms) ?? undefined,
+    scheduleWindow: isRecord(value.scheduleWindow)
+      && typeof value.scheduleWindow.startsAt === 'string' && typeof value.scheduleWindow.endsAt === 'string'
+      ? { startsAt: value.scheduleWindow.startsAt, endsAt: value.scheduleWindow.endsAt }
+      : undefined,
     heldProjectIds: value.heldProjectIds,
     confirmedAt: value.confirmedAt,
     frozenAt: value.frozenAt,
@@ -479,7 +484,7 @@ export default function AdminVivaSection() {
               <option key={round.id} value={round.id}>{round.name}</option>
             ))}
           </select>
-          <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={() => void loadConfiguration(undefined, activeWorkspaceSection === 'setup')} disabled={isSaving}><RotateCcw size={16} />Refresh</Button>
+          <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={() => void loadConfiguration(undefined, activeWorkspaceSection !== 'panels')} disabled={isSaving}><RotateCcw size={16} />Refresh</Button>
           <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={startNewRound} disabled={isSaving}>
             <Plus size={16} />New
           </Button>
@@ -673,9 +678,9 @@ export default function AdminVivaSection() {
           examiners={examiners}
           schedules={schedules}
           isRoundSaving={isSaving}
-          onSaved={(savedSchedules, panelRooms, scheduleRooms) => {
-            if (scheduleRooms) {
-              setRounds((current) => current.map((round) => round.id === selectedRound.id ? { ...round, scheduleRooms } : round));
+          onSaved={(savedSchedules, panelRooms, settings) => {
+            if (settings) {
+              setRounds((current) => current.map((round) => round.id === selectedRound.id ? { ...round, ...settings } : round));
             }
             const savedIds = new Set(savedSchedules.map(({ id }) => id));
             setSchedules((current) => [
@@ -690,9 +695,9 @@ export default function AdminVivaSection() {
               }));
             }
           }}
-          onConfirmed={(confirmedRound) => {
-            setRounds((current) => current.map((round) => round.id === confirmedRound.id ? confirmedRound : round));
-            setDraft(toDraft(confirmedRound));
+          onRoundSaved={(savedRound) => {
+            setRounds((current) => current.map((round) => round.id === savedRound.id ? savedRound : round));
+            setDraft(toDraft(savedRound));
           }}
         />
       )}

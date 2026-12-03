@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import { CalendarCheck2, CalendarDays, Download, Loader2, XCircle } from 'lucide-react';
 
 import { PROGRAM_MAP } from '../../config/appSettings';
+import { getVivaAppendStart } from '../../lib/viva';
 import type { VivaPanelDto } from '../../lib/vivaPanelAdmin';
 import type { VivaExaminerOption, VivaRoundDto, VivaTeamOption } from '../../lib/vivaRoundAdmin';
 import type { VivaAutomaticSchedulePreview, VivaScheduleDto } from '../../lib/vivaScheduling';
@@ -25,7 +26,7 @@ const SCHEDULE_TABS = [
   { id: 'rooms', label: 'Room assignments' },
 ] as const;
 
-type BusyAction = 'preview' | 'apply' | 'confirm' | 'cancel' | 'swap' | 'download' | null;
+type BusyAction = 'preview' | 'apply' | 'confirm' | 'cancel' | 'swap' | 'append' | 'download' | null;
 
 type VivaScheduleManagementProps = {
   round: VivaRoundDto;
@@ -34,8 +35,8 @@ type VivaScheduleManagementProps = {
   examiners: VivaExaminerOption[];
   schedules: VivaScheduleDto[];
   isRoundSaving: boolean;
-  onSaved: (schedules: VivaScheduleDto[], panelRooms?: VivaAutomaticSchedulePreview['panelRooms'], scheduleRooms?: string[]) => void;
-  onConfirmed: (round: VivaRoundDto) => void;
+  onSaved: (schedules: VivaScheduleDto[], panelRooms?: VivaAutomaticSchedulePreview['panelRooms'], settings?: Pick<VivaRoundDto, 'scheduleRooms' | 'scheduleWindow'>) => void;
+  onRoundSaved: (round: VivaRoundDto) => void;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -111,10 +112,15 @@ function readPreview(value: unknown): VivaAutomaticSchedulePreview | null {
   const replaceRevision = value.replaceRevision;
   if (typeof replaceRevision !== 'number' || !Number.isSafeInteger(replaceRevision) || replaceRevision < 0) return null;
 
+  const { scheduleWindow } = value;
+  if (!isRecord(scheduleWindow) || typeof scheduleWindow.startsAt !== 'string' || typeof scheduleWindow.endsAt !== 'string') return null;
+
   return panelRooms.length === value.panelRooms.length
     && scheduled.length === value.scheduled.length
     && unplaced.length === value.unplaced.length
-    ? { panelRooms, scheduled, unplaced, replaceRevision }
+    ? { panelRooms, scheduled, unplaced, replaceRevision, scheduleWindow: {
+      startsAt: scheduleWindow.startsAt, endsAt: scheduleWindow.endsAt,
+    } }
     : null;
 }
 
@@ -202,7 +208,7 @@ export default function VivaScheduleManagement({
   schedules,
   isRoundSaving,
   onSaved,
-  onConfirmed,
+  onRoundSaved,
 }: VivaScheduleManagementProps) {
   const [availability, setAvailability] = useState<AvailabilityDraft>(() => ({
     ...initialAvailability(),
@@ -219,6 +225,9 @@ export default function VivaScheduleManagement({
   const [cancellationReason, setCancellationReason] = useState('');
   const [showHeldProjects, setShowHeldProjects] = useState(false);
   const [openSwapId, setOpenSwapId] = useState<string | null>(null);
+  const [appendProjectId, setAppendProjectId] = useState('');
+  const [appendPanelId, setAppendPanelId] = useState('');
+  const [appendTime, setAppendTime] = useState(Date.now);
 
   const roundTeams = useMemo(
     () => teams.filter((team) => round.projectIds.includes(team.id)),
@@ -238,6 +247,22 @@ export default function VivaScheduleManagement({
   );
   const scheduledProjectIds = new Set(roundSchedules.filter(({ phase }) => phase !== 'cancelled').map(({ projectId }) => projectId));
   const hasSchedule = scheduledProjectIds.size > 0;
+  const unscheduledTeams = teams.filter((team) => !scheduledProjectIds.has(team.id));
+  const { scheduleWindow } = round;
+  const panelSessions = new Map<string, VivaScheduleDto[]>();
+  for (const schedule of roundSchedules) {
+    if (schedule.phase === 'cancelled') continue;
+    const sessions = panelSessions.get(schedule.panelId) ?? [];
+    sessions.push(schedule);
+    panelSessions.set(schedule.panelId, sessions);
+  }
+  const appendSlots = scheduleWindow ? panels.filter(({ locationLabel }) => locationLabel).map((panel) => {
+    const startsAt = getVivaAppendStart(scheduleWindow.startsAt, round.vivaDurationMinutes, panelSessions.get(panel.id) ?? [], appendTime);
+    const endsAt = startsAt + round.vivaDurationMinutes * 60_000;
+    return { panel, startsAt, endsAt, fits: endsAt <= Date.parse(scheduleWindow.endsAt) };
+  }) : [];
+  const appendSlot = appendSlots.find(({ panel }) => panel.id === appendPanelId);
+  const canAppend = Boolean(appendSlot?.fits && unscheduledTeams.some(({ id }) => id === appendProjectId));
   const swappableSchedules = roundSchedules.filter(({ phase }) => phase === 'scheduled');
   const swapTargetsByPanel = new Map<string, VivaScheduleDto[]>();
   for (const schedule of swappableSchedules) {
@@ -332,6 +357,7 @@ export default function VivaScheduleManagement({
           schedules: pendingDraft?.scheduled,
           replaceRevision: pendingDraft?.replaceRevision,
           scheduleRooms: pendingDraft ? rooms : undefined,
+          scheduleWindow: pendingDraft?.scheduleWindow,
         }),
       });
       const body: unknown = await response.json().catch(() => ({}));
@@ -345,8 +371,10 @@ export default function VivaScheduleManagement({
         throw new Error('Viva schedule response was invalid.');
       }
 
-      if (saved.length || pendingDraft) onSaved(saved, pendingDraft?.panelRooms, pendingDraft ? rooms : undefined);
-      if (confirm) onConfirmed(body.round as VivaRoundDto);
+      if (saved.length || pendingDraft) onSaved(saved, pendingDraft?.panelRooms, pendingDraft ? {
+        scheduleRooms: rooms, scheduleWindow: pendingDraft.scheduleWindow,
+      } : undefined);
+      if (confirm) onRoundSaved(body.round as VivaRoundDto);
       setDraft(null);
       setMessage(confirm ? 'Viva schedule confirmed.' : 'Viva schedule draft saved.');
     } catch (requestError) {
@@ -440,6 +468,46 @@ export default function VivaScheduleManagement({
       setError(requestError instanceof Error ? requestError.message : 'Unable to swap the Viva panels.');
     } finally {
       setOpenSwapId(null);
+      setBusy(null);
+    }
+  };
+
+  const appendSession = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canAppend || !appendSlot || busy || isRoundSaving) return;
+
+    setBusy('append');
+    setError('');
+    setMessage('');
+    const fallback = 'Unable to add the Viva session.';
+    try {
+      const response = await fetch('/api/admin/viva', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'append-session',
+          roundId: round.id,
+          projectId: appendProjectId,
+          panelId: appendSlot.panel.id,
+          scheduledAt: new Date(appendSlot.startsAt).toISOString(),
+          locationLabel: appendSlot.panel.locationLabel,
+        }),
+      });
+      const body: unknown = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(readError(body, fallback));
+      const added = isRecord(body) ? readSchedule(body.schedule) : null;
+      if (!added || !isRecord(body) || !isRecord(body.round)) throw new Error('Viva session response was invalid.');
+
+      onSaved([added]);
+      onRoundSaved(body.round as VivaRoundDto);
+      setAppendProjectId('');
+      setAppendPanelId('');
+      setDraft(null);
+      setMessage('Viva session added.');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : fallback);
+    } finally {
+      setAppendTime(Date.now());
       setBusy(null);
     }
   };
@@ -685,6 +753,52 @@ export default function VivaScheduleManagement({
           </div>
         )}
       </DashboardPanel>
+
+      {(hasSchedule || scheduleWindow) && (
+        <DashboardPanel>
+          <SectionHeader title="Add Sessions" description={scheduleWindow
+            ? `Append an unscheduled project to a panel. The schedule ends ${formatLocalTime(scheduleWindow.endsAt)}.`
+            : 'The original availability window was not saved for this round.'}
+          />
+          {scheduleWindow && (unscheduledTeams.length === 0 ? (
+            <p className="text-sm text-[var(--color-text-muted)]">No unscheduled projects are available.</p>
+          ) : (
+            <form className="flex flex-wrap items-end gap-3" onSubmit={appendSession}>
+              <label className="min-w-52 flex-1 text-sm font-semibold">
+                Project
+                <Select className="mt-1 w-full" value={appendProjectId} disabled={busy !== null || isRoundSaving}
+                  onChange={(event) => {
+                    setAppendProjectId(event.target.value);
+                    setAppendTime(Date.now());
+                  }}
+                >
+                  <option value="">Choose a project</option>
+                  {unscheduledTeams.map((team) => <option key={team.id} value={team.id}>{team.title} ({team.members.map(({ rollNo }) => rollNo).join(', ')})</option>)}
+                </Select>
+              </label>
+              <label className="min-w-64 flex-1 text-sm font-semibold">
+                Panel and time
+                <Select className="mt-1 w-full" value={appendPanelId} disabled={busy !== null || isRoundSaving}
+                  onFocus={() => setAppendTime(Date.now())}
+                  onChange={(event) => setAppendPanelId(event.target.value)}
+                >
+                  <option value="">Choose a panel</option>
+                  {appendSlots.map(({ panel, startsAt, endsAt, fits }) => (
+                    <optgroup key={panel.id} label={`Panel ${panelNumberById.get(panel.id)} - ${panel.locationLabel}`}>
+                      <option value={panel.id} disabled={!fits}>
+                        {fits ? `${formatLocalTime(new Date(startsAt).toISOString())} to ${formatLocalTime(new Date(endsAt).toISOString())}` : 'Full (past schedule end)'}
+                      </option>
+                    </optgroup>
+                  ))}
+                </Select>
+              </label>
+              <Button type="submit" disabled={!canAppend || busy !== null || isRoundSaving}>
+                {busy === 'append' ? 'Adding...' : 'Add session'}
+              </Button>
+            </form>
+          ))}
+        </DashboardPanel>
+      )}
 
       <DashboardPanel>
         <SectionHeader

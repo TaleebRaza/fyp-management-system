@@ -18,11 +18,14 @@ import { getVivaPanels, type VivaPanelDto, validateVivaPanelsForRound } from './
 import {
   getVivaSchedules,
   saveAutomaticVivaSchedule,
+  saveVivaSession,
   VivaAutomaticScheduleAbort,
   type VivaAutomaticScheduleSaveInput,
   type VivaScheduleDto,
+  type VivaScheduleInput,
 } from './vivaScheduling';
 import {
+  getVivaAppendStart,
   type VivaConfiguration,
   validateVivaConfiguration,
 } from './viva';
@@ -38,6 +41,7 @@ export type VivaRoundDto = VivaRoundInput & {
   id: string;
   panelRevision: number;
   scheduleRooms?: string[];
+  scheduleWindow?: { startsAt: string; endsAt: string };
   heldProjectIds: string[];
   confirmedAt: string | null;
   frozenAt: string | null;
@@ -83,6 +87,7 @@ type VivaRoundRecord = {
   panelRevision?: unknown;
   scheduleRevision?: unknown;
   scheduleRooms?: unknown;
+  scheduleWindow?: VivaAutomaticScheduleSaveInput['scheduleWindow'];
   heldProjectIds?: unknown;
   confirmedAt?: Date | null;
   frozenAt?: Date | null;
@@ -282,6 +287,8 @@ async function snapshotConfirmedSessions(
 }
 
 function serializeVivaRound(round: VivaRoundRecord): VivaRoundDto {
+  const startsAt = asDateString(round.scheduleWindow?.startsAt);
+  const endsAt = asDateString(round.scheduleWindow?.endsAt);
   return {
     id: String(round._id),
     name: typeof round.name === 'string' ? round.name : '',
@@ -292,6 +299,7 @@ function serializeVivaRound(round: VivaRoundRecord): VivaRoundDto {
     examinerIds: asStringList(round.examinerIds),
     panelRevision: asPanelRevision(round.panelRevision),
     scheduleRooms: asStringList(round.scheduleRooms),
+    ...(startsAt && endsAt ? { scheduleWindow: { startsAt, endsAt } } : {}),
     heldProjectIds: asStringList(round.heldProjectIds),
     confirmedAt: asDateString(round.confirmedAt),
     frozenAt: asDateString(round.frozenAt),
@@ -404,7 +412,7 @@ function toRoundFields(input: VivaRoundInput) {
 export async function getVivaRoundAdminData(includeCatalogue = true): Promise<VivaRoundAdminData> {
   const rounds = await VivaRound.find()
     .select(
-      'name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds examinerIds panelRevision scheduleRooms heldProjectIds confirmedAt frozenAt createdAt updatedAt'
+      'name targetPanelSize minimumPanelSize vivaDurationMinutes projectIds examinerIds panelRevision scheduleRooms scheduleWindow heldProjectIds confirmedAt frozenAt createdAt updatedAt'
     )
     .sort({ createdAt: -1 })
     .lean<VivaRoundRecord[]>();
@@ -608,7 +616,7 @@ export async function confirmVivaRound(
       }
       const confirmedRound = await VivaRound.findOneAndUpdate(
         { _id: roundId, confirmedAt: null, ...revisionFilter },
-        { $set: { confirmedAt, heldProjectIds, ...(draft?.scheduleRooms ? { scheduleRooms: draft.scheduleRooms } : {}) }, $inc: { scheduleRevision: 1 } },
+        { $set: { confirmedAt, heldProjectIds }, $inc: { scheduleRevision: 1 } },
         { returnDocument: 'after', runValidators: true, session }
       ).lean<VivaRoundRecord | null>();
       if (!confirmedRound) {
@@ -631,6 +639,59 @@ export async function confirmVivaRound(
         session
       );
       return { success: true, round: serializeVivaRound(confirmedRound), schedules };
+    });
+  } catch (error) {
+    if (error instanceof VivaAutomaticScheduleAbort) {
+      return { success: false, reason: error.reason, error: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function appendVivaSession(
+  input: VivaScheduleInput,
+  actor: VivaRoundActor
+): Promise<
+  | { success: true; round: VivaRoundDto; schedule: VivaScheduleDto }
+  | { success: false; reason: 'invalid' | 'not-found' | 'concurrent-change' | 'not-reschedulable'; error: string }
+> {
+  try {
+    return await withVivaTransaction(async (session) => {
+      const round = await VivaRound.findById(input.roundId).session(session).lean<VivaRoundRecord | null>();
+      if (!round) return { success: false, reason: 'not-found', error: 'This Viva round no longer exists.' };
+      const window = round.scheduleWindow;
+      if (!window || !asDateString(window.startsAt) || !asDateString(window.endsAt)) {
+        return { success: false, reason: 'invalid', error: 'The original availability window was not saved for this round.' };
+      }
+
+      const panelSessions = await VivaSession.find({
+        roundId: input.roundId, panelId: input.panelId, cancelledAt: null,
+        scheduledAt: { $type: 'date' }, vivaEndsAt: { $type: 'date' },
+      }).select('scheduledAt vivaEndsAt').session(session).lean<Array<{ scheduledAt: Date; vivaEndsAt: Date }>>();
+      const duration = Number(round.vivaDurationMinutes);
+      const startsAt = getVivaAppendStart(window.startsAt, duration, panelSessions, Date.now());
+      if (startsAt + duration * 60_000 > window.endsAt.getTime()) {
+        return { success: false, reason: 'invalid', error: 'The next session would run past the original end time.' };
+      }
+      if (input.scheduledAt.getTime() !== startsAt) {
+        return { success: false, reason: 'concurrent-change', error: 'The next slot changed. Refresh the schedule and choose the panel again.' };
+      }
+
+      const result = await saveVivaSession(input, actor, session, {
+        ...round, projectIds: [...asStringList(round.projectIds), input.projectId],
+      });
+      if (!result.success) return result;
+      if (round.confirmedAt && !await snapshotConfirmedSessions(round, [{
+        _id: result.schedule.id, panelId: input.panelId, projectId: input.projectId,
+      }], session)) {
+        throw new VivaAutomaticScheduleAbort('invalid', 'The selected team or panel has incomplete Viva details.');
+      }
+      const updatedRound = await VivaRound.findByIdAndUpdate(input.roundId, {
+        $addToSet: { projectIds: input.projectId },
+        $pull: { heldProjectIds: input.projectId },
+      }, { returnDocument: 'after', session }).lean<VivaRoundRecord | null>();
+      if (!updatedRound) throw new Error('The Viva round disappeared while adding its session.');
+      return { ...result, round: serializeVivaRound(updatedRound) };
     });
   } catch (error) {
     if (error instanceof VivaAutomaticScheduleAbort) {

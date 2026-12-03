@@ -20,6 +20,19 @@ export type VivaConfiguration = {
   vivaDurationMinutes: number;
 };
 
+export function getVivaAppendStart(
+  windowStart: string | Date,
+  durationMinutes: number,
+  sessions: ReadonlyArray<{ scheduledAt: string | Date; vivaEndsAt: string | Date }>,
+  now: number
+): number {
+  return sessions.reduce((tail, session) => Math.max(
+    tail,
+    new Date(session.scheduledAt).getTime() + durationMinutes * 60_000,
+    new Date(session.vivaEndsAt).getTime()
+  ), Math.max(new Date(windowStart).getTime(), Math.ceil(now / 60_000) * 60_000));
+}
+
 export type VivaConfigurationError =
   | 'invalid-configuration'
   | 'invalid-target-panel-size'

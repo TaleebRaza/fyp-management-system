@@ -24,6 +24,7 @@ const VivaRoundSchema = new Schema(
     panelRevision: { type: Number, required: true, default: 0, min: 0 },
     scheduleRevision: { type: Number, required: true, default: 0, min: 0 },
     scheduleRooms: { type: [String], default: undefined },
+    scheduleWindow: { startsAt: Date, endsAt: Date },
     heldProjectIds: [{ type: Schema.Types.ObjectId, ref: 'Project' }],
     confirmedAt: { type: Date, default: null },
     frozenAt: { type: Date, default: null },
