@@ -10,6 +10,7 @@ import Project from '../models/Project';
 import { releaseSupervisorProjectSlot } from './supervisorCapacity';
 import { enqueueDeletedProjectStorage } from './projectStorageCleanup';
 import { createProjectWithUniqueInviteCode } from './projectCreation';
+import { deleteProjectAndUpdateVivas } from './vivaScheduling';
 
 const PROGRAM_BATCH_CHANGE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const MIN_BATCH_YEAR = 2021;
@@ -149,7 +150,7 @@ export async function resetStudentAcademicInfo({
         if (oldProject.supervisorId && !await releaseSupervisorProjectSlot(oldProject.supervisorId, mongoSession)) {
           throw new AcademicResetError('Unable to release the previous supervisor capacity.', 409);
         }
-        await Project.findByIdAndDelete(oldProject._id, { session: mongoSession });
+        await deleteProjectAndUpdateVivas(oldProject._id, mongoSession);
       } else {
         await Project.findByIdAndUpdate(
           oldProject._id,

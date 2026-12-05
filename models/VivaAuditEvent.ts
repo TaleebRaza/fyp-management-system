@@ -10,6 +10,7 @@ export const VIVA_AUDIT_EVENT_TYPES = [
   'session-started',
   'session-panel-swapped',
   'session-requeued',
+  'session-rescheduled',
   // Retained because historic factor-score audit records remain immutable.
   'score-recorded',
   'grade-recorded',
@@ -28,7 +29,7 @@ const VivaAuditEventSchema = new Schema(
     actorId: { type: String, required: true, trim: true, maxlength: 64, immutable: true },
     actorRole: {
       type: String,
-      enum: ['admin', 'supervisor', 'student'],
+      enum: ['admin', 'supervisor', 'student', 'system'],
       required: true,
       immutable: true,
     },

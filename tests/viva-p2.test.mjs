@@ -41,7 +41,16 @@ async function fixture() {
   const model = (name, row) => ({ collection: { name }, findById: () => { calls.push(`read:${name}`); return query(row); }, find: () => { calls.push(`find:${name}`); return query([row]); } });
   const api = await load('lib/vivaSessionDashboard.ts', {
     mongoose: { Types: { ObjectId: class { constructor(value) { this.value = value; } static isValid(value) { return Boolean(value); } } } },
-    '../models/Project': model('projects', project), '../models/VivaRound': model('viva_rounds', round), '../models/VivaPanel': model('viva_panels', panel),
+    '../models/Project': model('projects', project), '../models/VivaPanel': model('viva_panels', panel),
+    '../models/VivaRound': {
+      ...model('viva_rounds', round),
+      updateOne: async (filter, update, options) => {
+        assert.equal(filter._id, round._id);
+        assert.equal(update.$inc.scheduleRevision, 1);
+        assert.equal(options.session, tx);
+        calls.push('reserve-schedule');
+      },
+    },
     '../models/User': { collection: { name: 'users' }, find: () => { calls.push('users'); return query(users); } },
     '../models/VivaSession': {
       findById: (id) => { calls.push('session'); return query(rows.find((row) => row._id === id)); },
@@ -72,7 +81,7 @@ test('start uses one transactional context lookup and preserves snapshots, locks
   assert.equal(result.workspace.phase, 'running');
   assert.equal(result.workspace.project.title, 'Project');
   assert.equal(result.workspace.panel.admin.id, actor.id);
-  assert.deepEqual(calls, ['session', 'context', 'locks', 'start', 'audit']);
+  assert.deepEqual(calls, ['session', 'context', 'locks', 'reserve-schedule', 'start', 'audit']);
 });
 
 test('start rejects an unconfirmed round and a non-admin without locks or writes', async () => {

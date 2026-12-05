@@ -38,6 +38,7 @@ import {
 } from '../../../../lib/projectSubmissionPolicy';
 import { AcademicResetError, resetStudentAcademicInfo } from '../../../../lib/academicReset';
 import { enqueueDeletedProjectStorage } from '../../../../lib/projectStorageCleanup';
+import { deleteProjectAndUpdateVivas } from '../../../../lib/vivaScheduling';
 import { findSharedStorageKeys } from '../../../../lib/storageReferenceSafety';
 import { requireCurrentUser } from '../../../../lib/security/auth';
 import { JSON_BODY_LIMITS, readBoundedJson } from '../../../../lib/security/request';
@@ -367,7 +368,7 @@ export async function POST(req: NextRequest) {
               if (oldProject.supervisorId && !await releaseSupervisorProjectSlot(oldProject.supervisorId, session)) {
                 throw new Error('Unable to release the previous supervisor capacity.');
               }
-              await Project.findByIdAndDelete(oldProject._id, { session });
+              await deleteProjectAndUpdateVivas(oldProject._id, session);
             } else {
               leftTeam = true;
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import mongoose from 'mongoose';
 
 import { importTypeScriptModuleWithDependencies } from './support/importTypeScript.mjs';
 
@@ -10,7 +11,64 @@ const {
   parseVivaScheduleInput,
   parseVivaScheduleUpdateInput,
   parseVivaPanelSwapInput,
+  reconcileMissingVivaProjects,
 } = await importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts');
+
+test('reconciles a missing future team and keeps the panel in order around conflicts', async (t) => {
+  for (const blocked of [false, true]) {
+    await t.test(blocked ? 'conflicting slot stays open' : 'next team fills the vacancy', async (t) => {
+      const { Project, User, VivaAuditEvent, VivaPanel, VivaRound, VivaSession } = mongoose.models;
+      const round = {
+        _id: 'round', projectIds: ['missing', 'next'], targetPanelSize: 2,
+        minimumPanelSize: 2, vivaDurationMinutes: 30,
+      };
+      const panel = { _id: 'panel', roundId: round._id, examinerIds: ['teacher', 'examiner'], panelAdminId: 'teacher', locationLabel: 'Lab 3' };
+      const project = { _id: 'next', members: ['student'] };
+      const date = (time) => new Date(`2040-01-05T${time}:00Z`);
+      const gap = { _id: 'gap', projectId: 'missing', panelId: 'panel', scheduledAt: date('09:00'), vivaEndsAt: date('09:30') };
+      const next = { _id: 'next-slot', projectId: 'next', panelId: 'panel', locationLabel: 'Lab 3', scheduledAt: date('09:30'), vivaEndsAt: date('10:00') };
+      const booking = { panelId: 'panel', projectId: 'next', scheduledAt: date('09:00'), vivaEndsAt: date('09:30') };
+      const tx = { withTransaction: (operation) => operation(), endSession: async () => {} };
+      const query = (result) => ({
+        select() { return this; },
+        sort() { return this; },
+        session(session) { assert.equal(session, tx); return this; },
+        lean: async () => result,
+      });
+      t.mock.method(mongoose, 'startSession', async () => tx);
+      t.mock.method(VivaSession, 'find', (filter) => query(filter.roundId ? [gap, next] : blocked ? [booking] : []));
+      t.mock.method(Project, 'find', () => query([project]));
+      t.mock.method(Project, 'findById', () => query(project));
+      t.mock.method(VivaRound, 'findById', () => query(round));
+      t.mock.method(VivaPanel, 'findById', () => query(panel));
+      t.mock.method(VivaPanel, 'find', () => query([panel]));
+      t.mock.method(User, 'find', () => query([
+        { _id: 'student', role: 'student' }, { _id: 'teacher', role: 'supervisor' }, { _id: 'examiner', role: 'supervisor' },
+      ]));
+      t.mock.method(VivaRound, 'updateOne', async () => ({ matchedCount: 1 }));
+      t.mock.method(VivaSession, 'updateMany', async (filter, update, options) => {
+        assert.equal(options.session, tx);
+        assert.deepEqual(filter._id, { $in: ['gap'] });
+        assert.equal(filter.startedAt, null);
+        assert.match(update.$set.cancellationReason, /project no longer exists/);
+        return { modifiedCount: 1 };
+      });
+      const move = t.mock.method(VivaSession, 'updateOne', async (filter, update, options) => {
+        assert.equal(options.session, tx);
+        assert.equal(filter._id, next._id);
+        assert.deepEqual(update.$set, { scheduledAt: date('09:00'), vivaEndsAt: date('09:30') });
+        return { modifiedCount: 1 };
+      });
+      t.mock.method(VivaAuditEvent, 'insertMany', async (audit) => {
+        assert.deepEqual(audit.map(({ event }) => event),
+          blocked ? ['session-cancelled'] : ['session-cancelled', 'session-rescheduled']);
+      });
+
+      await reconcileMissingVivaProjects(round._id);
+      assert.equal(move.mock.callCount(), blocked ? 0 : 1);
+    });
+  }
+});
 
 test('Viva scheduling is automatic-only', async () => {
   const component = await readFile(

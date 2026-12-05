@@ -300,12 +300,19 @@ export default function AdminVivaSection() {
     [teamProgramFilter, teams]
   );
 
-  const loadConfiguration = useCallback(async (signal?: AbortSignal, includeCatalogue = false) => {
+  const loadConfiguration = useCallback(async (signal?: AbortSignal, includeCatalogue = false, reconcileRoundId?: string) => {
     setIsLoading(true);
     setError('');
 
     try {
-      const response = await fetch(`/api/admin/viva?catalogue=${includeCatalogue ? '1' : '0'}`, { cache: 'no-store', signal });
+      const response = reconcileRoundId
+        ? await fetch('/api/admin/viva', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'reconcile-missing-projects', roundId: reconcileRoundId }),
+          signal,
+        })
+        : await fetch(`/api/admin/viva?catalogue=${includeCatalogue ? '1' : '0'}`, { cache: 'no-store', signal });
       const body: unknown = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(readError(body, 'Unable to load Viva configuration.'));
 
@@ -484,7 +491,9 @@ export default function AdminVivaSection() {
               <option key={round.id} value={round.id}>{round.name}</option>
             ))}
           </select>
-          <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={() => void loadConfiguration(undefined, activeWorkspaceSection !== 'panels')} disabled={isSaving}><RotateCcw size={16} />Refresh</Button>
+          <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={() => void loadConfiguration(
+            undefined, activeWorkspaceSection !== 'panels', activeWorkspaceSection === 'schedule' ? selectedRound?.id : undefined
+          )} disabled={isSaving}><RotateCcw size={16} />Refresh</Button>
           <Button variant="outline" className="min-h-10 shrink-0 px-3" onClick={startNewRound} disabled={isSaving}>
             <Plus size={16} />New
           </Button>
@@ -497,7 +506,10 @@ export default function AdminVivaSection() {
               <button
                 key={section.id}
                 type="button"
-                onClick={() => setActiveWorkspaceSection(section.id)}
+                onClick={() => {
+                  setActiveWorkspaceSection(section.id);
+                  if (!isActive && section.id === 'schedule' && selectedRound) void loadConfiguration(undefined, true, selectedRound.id);
+                }}
                 disabled={!isAvailable}
                 aria-current={isActive ? 'page' : undefined}
                 className={`min-h-10 shrink-0 rounded-xl px-3 py-2 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${

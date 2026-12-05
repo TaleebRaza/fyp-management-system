@@ -13,6 +13,7 @@ import { requireCurrentUser } from '../../../../lib/security/auth';
 import { JSON_BODY_LIMITS, readBoundedJson } from '../../../../lib/security/request';
 import { releaseSupervisorProjectSlot } from '../../../../lib/supervisorCapacity';
 import { enqueueDeletedProjectStorage } from '../../../../lib/projectStorageCleanup';
+import { deleteProjectAndUpdateVivas } from '../../../../lib/vivaScheduling';
 import { recordCurrentUserActivity } from '../../../../lib/portalActivityLog';
 import { createSupervisorJoinNotification } from '../../../../lib/supervisorJoinNotification';
 export async function POST(req: NextRequest) {
@@ -158,7 +159,7 @@ export async function POST(req: NextRequest) {
             ) {
               throw new Error('Unable to release previous supervisor capacity.');
             }
-            await Project.findByIdAndDelete(currentProject._id, { session });
+            await deleteProjectAndUpdateVivas(currentProject._id, session);
           } else {
             await Project.findByIdAndUpdate(
               currentProject._id,

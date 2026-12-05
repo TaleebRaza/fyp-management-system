@@ -123,7 +123,6 @@ type VivaRoundRecord = {
   confirmedAt?: Date | null;
   frozenAt?: Date | null;
   scheduleRevision?: unknown;
-  scheduleWindow?: { endsAt?: Date };
 };
 
 type VivaPanelRecord = {
@@ -532,7 +531,7 @@ async function readCurrentContext(
     } },
     { $lookup: {
       from: VivaRound.collection.name, localField: 'roundId', foreignField: '_id', as: 'round',
-      pipeline: [{ $project: { name: 1, targetPanelSize: 1, minimumPanelSize: 1, vivaDurationMinutes: 1, confirmedAt: 1, frozenAt: 1, 'scheduleWindow.endsAt': 1 } }],
+      pipeline: [{ $project: { name: 1, targetPanelSize: 1, minimumPanelSize: 1, vivaDurationMinutes: 1, confirmedAt: 1, frozenAt: 1 } }],
     } },
     { $lookup: {
       from: VivaPanel.collection.name, localField: 'panelId', foreignField: '_id', as: 'panel',
@@ -1128,10 +1127,8 @@ export async function startVivaSession(
 
       const vivaDurationMinutes = Number(currentContext.context.round.vivaDurationMinutes);
       const vivaEndsAt = new Date(startedAt.getTime() + vivaDurationMinutes * 60_000);
-      // Starting changes the panel's end time used by Add Sessions.
-      if (currentContext.context.round.scheduleWindow?.endsAt) {
-        await VivaRound.updateOne({ _id: vivaSession.roundId }, { $inc: { scheduleRevision: 1 } }, { session: databaseSession });
-      }
+      // Starting changes the time reserved by this panel and its participants.
+      await VivaRound.updateOne({ _id: vivaSession.roundId }, { $inc: { scheduleRevision: 1 } }, { session: databaseSession });
       const startedSession = await VivaSession.findOneAndUpdate(
         { _id: sessionId, startedAt: null, completedAt: null, cancelledAt: null },
         {

@@ -232,6 +232,7 @@ type AutomaticScheduleOccupancy = {
 const MAX_AUTOMATIC_SCHEDULE_AVAILABILITY_WINDOWS = 32;
 const MAX_AUTOMATIC_SCHEDULE_SLOTS = 1_000;
 const MAX_AUTOMATIC_SCHEDULE_ENTRIES = 1_000;
+const MISSING_PROJECT_CANCELLATION = 'Automatically cancelled because the project no longer exists.';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -717,7 +718,7 @@ function reservationsForSchedule(
   const reservations: ScheduleReservation[] = [];
 
   for (const candidate of candidates) {
-    const scheduledAt = candidate.scheduledAt;
+    const scheduledAt = candidate.startedAt ?? candidate.scheduledAt;
     const vivaEndsAt = candidate.vivaEndsAt;
     if (!(scheduledAt instanceof Date) || !(vivaEndsAt instanceof Date)) {
       return { success: false, error: incompleteResourcesError };
@@ -752,10 +753,13 @@ async function findScheduleConflict(
     ...(excludedSessionIds?.length ? { _id: { $nin: excludedSessionIds } } : {}),
     cancelledAt: null,
     completedAt: null,
-    scheduledAt: { $lt: context.vivaEndsAt },
+    $or: [
+      { startedAt: null, scheduledAt: { $lt: context.vivaEndsAt } },
+      { startedAt: { $type: 'date', $lt: context.vivaEndsAt } },
+    ],
     vivaEndsAt: { $gt: input.scheduledAt },
   })
-    .select('_id panelId projectId scheduledAt vivaEndsAt')
+    .select('_id panelId projectId scheduledAt startedAt vivaEndsAt')
     .session(session)
     .lean<VivaSessionRecord[]>();
   if (candidates.length === 0) return null;
@@ -1752,7 +1756,10 @@ export async function applyAutomaticVivaSchedule(
 }
 
 export async function getVivaSchedules(): Promise<VivaScheduleDto[]> {
-  const sessions = await VivaSession.find({ scheduledAt: { $type: 'date' } })
+  const sessions = await VivaSession.find({
+    scheduledAt: { $type: 'date' },
+    cancellationReason: { $ne: MISSING_PROJECT_CANCELLATION },
+  })
     .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt cancelledAt cancellationReason locationLabel version')
     .sort({ scheduledAt: 1, _id: 1 })
     .lean<VivaSessionRecord[]>();
@@ -1761,6 +1768,109 @@ export async function getVivaSchedules(): Promise<VivaScheduleDto[]> {
     const schedule = toScheduleDto(session);
     return schedule ? [schedule] : [];
   });
+}
+
+async function removeMissingVivaProjects(roundId: string, now: Date, session: ClientSession) {
+  const upcoming = { roundId, cancelledAt: null, scheduledAt: { $gte: now } };
+  const sessions = await VivaSession.find(upcoming)
+    .select('panelId projectId scheduledAt vivaEndsAt startedAt completedAt locationLabel')
+    .sort({ panelId: 1, scheduledAt: 1, _id: 1 })
+    .session(session)
+    .lean<Array<VivaSessionRecord & { scheduledAt: Date }>>();
+  const movable = sessions.filter((entry) => !isTerminal(entry));
+  if (!movable.length) return;
+
+  const projects = await Project.find({ _id: { $in: movable.map(({ projectId }) => projectId) } })
+    .select('_id').session(session).lean();
+  const existingProjects = new Set(projects.map(({ _id }) => String(_id)));
+  const missing = movable.filter(({ projectId }) => !existingProjects.has(String(projectId)));
+  if (!missing.length) return;
+
+  const missingIds = new Set(missing.map(({ _id }) => String(_id)));
+  const affectedPanels = new Set(missing.map(({ panelId }) => String(panelId)));
+  const pending = { ...upcoming, startedAt: null, completedAt: null };
+  const round = await VivaRound.updateOne({ _id: roundId }, {
+    $inc: { scheduleRevision: 1 },
+    $pull: {
+      projectIds: { $in: missing.map(({ projectId }) => projectId) },
+      heldProjectIds: { $in: missing.map(({ projectId }) => projectId) },
+    },
+  }, { session });
+  if (!round.matchedCount) return;
+
+  const cancellation = await VivaSession.updateMany(
+    { ...pending, _id: { $in: missing.map(({ _id }) => _id) } },
+    { $set: { cancelledAt: now, cancellationReason: MISSING_PROJECT_CANCELLATION }, $inc: { version: 1 } },
+    { session },
+  );
+  if (cancellation.modifiedCount !== missing.length) throw new Error('A Viva session changed during project cleanup.');
+
+  const audit: Array<{ sessionId: string; event: 'session-cancelled' | 'session-rescheduled' }> =
+    missing.map(({ _id }) => ({ sessionId: String(_id), event: 'session-cancelled' }));
+  let previousPanelId = '';
+  let vacancies: Array<{ startsAt: Date; endsAt: Date }> = [];
+  sessions: for (const entry of sessions) {
+    const panelId = String(entry.panelId);
+    if (!affectedPanels.has(panelId)) continue;
+    if (panelId !== previousPanelId || isTerminal(entry)) vacancies = [];
+    previousPanelId = panelId;
+    const { scheduledAt, vivaEndsAt } = entry;
+    if (isTerminal(entry)) continue;
+    const id = String(entry._id);
+    if (missingIds.has(id)) {
+      if (vivaEndsAt && vivaEndsAt > scheduledAt) vacancies.push({ startsAt: scheduledAt, endsAt: vivaEndsAt });
+      continue;
+    }
+    if (!vacancies.length) continue;
+
+    const input = { roundId, panelId, projectId: String(entry.projectId), scheduledAt, locationLabel: String(entry.locationLabel || '') };
+    const validation = await readScheduleContext(input, session);
+    if (validation.success && vivaEndsAt && vivaEndsAt > scheduledAt) {
+      const duration = vivaEndsAt.getTime() - scheduledAt.getTime();
+      for (const [index, { startsAt, endsAt }] of vacancies.entries()) {
+        const nextEnd = new Date(startsAt.getTime() + duration);
+        if (startsAt.getTime() < Date.now() || nextEnd > endsAt || nextEnd > scheduledAt) continue;
+        const conflict = await findScheduleConflict(
+          { ...input, scheduledAt: startsAt }, { ...validation.context, vivaEndsAt: nextEnd }, session, id
+        );
+        if (conflict || startsAt.getTime() < Date.now()) continue;
+
+        const moved = await VivaSession.updateOne(
+          { ...pending, _id: entry._id },
+          { $set: { scheduledAt: startsAt, vivaEndsAt: nextEnd }, $inc: { version: 1 } },
+          { session },
+        );
+        if (!moved.modifiedCount) throw new Error('A Viva session changed during project cleanup.');
+        audit.push({ sessionId: id, event: 'session-rescheduled' });
+        vacancies.splice(0, index + 1);
+        if (nextEnd < endsAt) vacancies.unshift({ startsAt: nextEnd, endsAt });
+        vacancies.push({ startsAt: scheduledAt, endsAt: vivaEndsAt });
+        continue sessions;
+      }
+    }
+    // A session that stays put anchors the sessions after it.
+    vacancies = [];
+  }
+
+  await VivaAuditEvent.insertMany(audit.map((entry) => ({
+    ...entry, roundId, actorId: 'system', actorRole: 'system',
+    actorName: 'Viva scheduling', actorRollNo: 'system', occurredAt: now,
+  })), { session });
+}
+
+export async function reconcileMissingVivaProjects(roundId: string) {
+  await withVivaTransaction((session) => removeMissingVivaProjects(roundId, new Date(), session));
+}
+
+export async function deleteProjectAndUpdateVivas(projectId: mongoose.Types.ObjectId, session: ClientSession) {
+  const deleted = await Project.findByIdAndDelete(projectId, { session });
+  if (!deleted) return;
+
+  const now = new Date();
+  const rounds = await VivaSession.distinct('roundId', {
+    projectId, cancelledAt: null, startedAt: null, completedAt: null, scheduledAt: { $gte: now },
+  }).session(session);
+  for (const roundId of rounds) await removeMissingVivaProjects(String(roundId), now, session);
 }
 
 export async function getConfirmedVivaSchedulesForStudent(

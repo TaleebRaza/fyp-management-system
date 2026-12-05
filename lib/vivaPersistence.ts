@@ -8,7 +8,7 @@ export type VivaAuditEventInput = {
   sessionId?: string | null;
   event: VivaAuditEventType;
   actorId: string;
-  actorRole: 'admin' | 'supervisor' | 'student';
+  actorRole: 'admin' | 'supervisor' | 'student' | 'system';
   actorName: string;
   actorRollNo: string;
   occurredAt?: Date;

@@ -27,6 +27,7 @@ import {
   parseVivaScheduleInput,
   parseVivaSessionCancellationInput,
   previewAutomaticVivaSchedule,
+  reconcileMissingVivaProjects,
   swapVivaSessionPanels,
 } from '../../../../lib/vivaScheduling';
 import { requireCurrentUser } from '../../../../lib/security/auth';
@@ -62,6 +63,19 @@ export async function POST(req: NextRequest) {
   const json = await readBoundedJson(req, JSON_BODY_LIMITS.bulk);
   if (!json.ok) return json.response;
   const body = json.value;
+
+  if (isRecord(body) && body.action === 'reconcile-missing-projects') {
+    if (typeof body.roundId !== 'string' || !mongoose.Types.ObjectId.isValid(body.roundId)) {
+      return NextResponse.json({ error: 'Choose a valid Viva round.' }, { status: 400 });
+    }
+    try {
+      await reconcileMissingVivaProjects(body.roundId);
+      return NextResponse.json(await getVivaRoundAdminData());
+    } catch (error) {
+      console.error('Admin Viva project cleanup error:', error);
+      return NextResponse.json({ error: 'Failed to refresh the Viva schedule.' }, { status: 500 });
+    }
+  }
 
   if (isRecord(body) && body.action === 'generate-panels') {
     const parsed = parseVivaPanelAllocationInput(body);

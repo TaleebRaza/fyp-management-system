@@ -11,7 +11,8 @@ const [
   { default: VivaPanel },
   { default: VivaSession },
   { default: VivaAuditEvent },
-  { getVivaSchedules, rescheduleVivaSession, scheduleVivaSession, swapVivaSessionPanels },
+  { deleteProjectAndUpdateVivas, getVivaSchedules, reconcileMissingVivaProjects, rescheduleVivaSession, scheduleVivaSession, swapVivaSessionPanels },
+  { withVivaTransaction },
 ] = await Promise.all([
   importTypeScriptModuleWithDependencies('models/User.ts'),
   importTypeScriptModuleWithDependencies('models/Project.ts'),
@@ -20,6 +21,7 @@ const [
   importTypeScriptModuleWithDependencies('models/VivaSession.ts'),
   importTypeScriptModuleWithDependencies('models/VivaAuditEvent.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts'),
+  importTypeScriptModuleWithDependencies('lib/vivaPersistence.ts'),
 ]);
 
 function scheduleInput(roundId, projectId, panelId, scheduledAt) {
@@ -271,6 +273,66 @@ export async function runVivaSchedulingIntegration(testDatabaseUri) {
     const schedules = await getVivaSchedules();
     assert.equal(schedules.length, 4);
     assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-scheduled' }), 6);
+
+    const legacyMissing = new mongoose.Types.ObjectId();
+    const runningMissing = new mongoose.Types.ObjectId();
+    const cleanupRound = await VivaRound.create({
+      name: 'Missing-project cleanup',
+      targetPanelSize: 2,
+      minimumPanelSize: 2,
+      vivaDurationMinutes: 30,
+      projectIds: [legacyMissing, runningMissing, ...round.projectIds],
+      examinerIds: round.examinerIds,
+    });
+    const [cleanupPanel, unaffectedPanel] = await VivaPanel.create([primaryPanel, secondaryPanel].map(panel => ({
+      roundId: cleanupRound._id, examinerIds: panel.examinerIds, panelAdminId: panel.panelAdminId, locationLabel: 'Lab 3',
+    })));
+    const addSlot = (project, panel, start, end, fields = {}) => VivaSession.create({
+      roundId: cleanupRound._id, projectId: project, panelId: panel._id, locationLabel: 'Lab 3',
+      scheduledAt: new Date(start), vivaEndsAt: new Date(end), ...fields,
+    });
+    const time = (clock) => `2040-01-05T${clock}:00.000Z`;
+    const past = await addSlot(new mongoose.Types.ObjectId(), cleanupPanel, '2000-01-05T09:00:00.000Z', '2000-01-05T09:30:00.000Z');
+    const running = await addSlot(runningMissing, cleanupPanel, time('08:30'), time('09:00'), { startedAt: new Date(time('08:30')) });
+    const completed = await addSlot(new mongoose.Types.ObjectId(), cleanupPanel, time('08:00'), time('08:30'), {
+      startedAt: new Date(time('08:00')), completedAt: new Date(time('08:30')),
+    });
+    const firstGap = await addSlot(legacyMissing, cleanupPanel, time('09:00'), time('09:30'));
+    const secondGap = await addSlot(projectTwo._id, cleanupPanel, time('09:30'), time('10:00'));
+    const next = await addSlot(projectOne._id, cleanupPanel, time('10:00'), time('10:30'));
+    const last = await addSlot(projectFour._id, cleanupPanel, time('10:30'), time('11:00'));
+    const conflict = await addSlot(projectThree._id, unaffectedPanel, time('09:00'), time('09:30'));
+
+    await Promise.all([
+      reconcileMissingVivaProjects(String(cleanupRound._id)),
+      reconcileMissingVivaProjects(String(cleanupRound._id)),
+    ]);
+    const readSlot = (slot) => VivaSession.findById(slot._id).lean();
+    assert.equal((await readSlot(firstGap)).cancelledAt instanceof Date, true);
+    assert.equal((await readSlot(secondGap)).scheduledAt.toISOString(), time('09:00'));
+    assert.equal((await readSlot(next)).scheduledAt.toISOString(), time('09:30'));
+    assert.equal((await readSlot(last)).scheduledAt.toISOString(), time('10:00'));
+    assert.equal((await readSlot(past)).cancelledAt, null);
+    assert.equal((await readSlot(running)).cancelledAt, null);
+    assert.equal((await readSlot(completed)).cancelledAt, null);
+
+    await withVivaTransaction((session) => deleteProjectAndUpdateVivas(projectTwo._id, session));
+    assert.equal(await Project.exists({ _id: projectTwo._id }), null);
+    assert.equal((await readSlot(secondGap)).cancelledAt instanceof Date, true);
+    assert.equal((await readSlot(next)).scheduledAt.toISOString(), time('09:30'), 'Shared student prevents a move into 09:00');
+    assert.equal((await readSlot(next)).vivaEndsAt.toISOString(), time('10:00'));
+    assert.equal((await readSlot(last)).scheduledAt.toISOString(), time('10:00'));
+    assert.equal((await readSlot(conflict)).scheduledAt.toISOString(), time('09:00'));
+    assert.equal((await readSlot(next)).version, 1);
+    assert.equal(await VivaAuditEvent.countDocuments({
+      event: 'session-cancelled', sessionId: { $in: [firstGap._id, secondGap._id] },
+    }), 2);
+    assert.ok(!(await getVivaSchedules()).some(({ id }) => [String(firstGap._id), String(secondGap._id)].includes(id)));
+    await withVivaTransaction((session) => deleteProjectAndUpdateVivas(projectOne._id, session));
+    assert.equal((await readSlot(last)).scheduledAt.toISOString(), time('09:30'));
+    assert.equal((await readSlot(last)).vivaEndsAt.toISOString(), time('10:00'));
+    assert.equal((await readSlot(last)).version, 2);
+    assert.equal(await VivaAuditEvent.countDocuments({ event: 'session-rescheduled', sessionId: last._id }), 2);
 
     console.log(JSON.stringify({
       database: testDatabase.pathname.slice(1),
