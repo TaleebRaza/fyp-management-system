@@ -9,7 +9,7 @@ import { Card, StyledInput } from '../ui';
 import type { ShowDialog } from '../../app/_components/PortalDialog';
 import PasswordResetFlow from './PasswordResetFlow';
 import { normalizeRollNo } from '../../lib/rollNo';
-import { useRetryCountdown } from './useRetryCountdown';
+import { readLoginRetryDelay, useRetryCountdown } from './useRetryCountdown';
 
 export default function LoginView({
   onRegister,
@@ -56,17 +56,19 @@ export default function LoginView({
       });
 
       if (result?.error) {
-        const delay = /^LOGIN_RATE_LIMITED:(\d{1,3})$/.exec(result.error);
-        if (delay && cooldown.start(Number(delay[1]))) {
+        const delay = readLoginRetryDelay(result.error);
+        if (delay !== null && cooldown.start(delay)) {
           setBlockedRollNo(loginRollNo);
-          if (Number(delay[1]) === 0) {
+          if (delay === 0) {
             showDialog({ title: 'Too many login attempts', message: 'You can try signing in again now.' });
           }
           return;
         }
         showDialog({
           title: 'Login failed',
-          message: result.error,
+          message: result.error.trim().startsWith('LOGIN_RATE_LIMITED')
+            ? 'Too many login attempts. Please try again shortly.'
+            : result.error,
         });
       }
     } catch {

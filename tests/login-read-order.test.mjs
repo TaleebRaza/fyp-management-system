@@ -3,6 +3,15 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { importTypeScriptModuleWithDependencies } from './support/importTypeScript.mjs';
+
+test('login reads the server cooldown code as seconds', async () => {
+  const { readLoginRetryDelay } = await importTypeScriptModuleWithDependencies('components/auth/useRetryCountdown.ts');
+  assert.equal(readLoginRetryDelay('LOGIN_RATE_LIMITED:176'), 176);
+  assert.equal(readLoginRetryDelay(' LOGIN_RATE_LIMITED:176 '), 176);
+  assert.equal(readLoginRetryDelay('LOGIN_RATE_LIMITED:0'), 0);
+  assert.equal(readLoginRetryDelay('Invalid roll number or password.'), null);
+});
 
 test('locked logins never read credentials, verify passwords or run the legacy scan', async () => {
   const source = await readFile(new URL('../app/api/auth/[...nextauth]/route.ts', import.meta.url), 'utf8');

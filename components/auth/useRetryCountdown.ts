@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 
+export function readLoginRetryDelay(error: string) {
+  const match = /^LOGIN_RATE_LIMITED:([0-9]{1,3})$/.exec(error.trim());
+  return match ? Number(match[1]) : null;
+}
+
 export function useRetryCountdown() {
   const [deadline, setDeadline] = useState(0);
   const [seconds, setSeconds] = useState(0);
