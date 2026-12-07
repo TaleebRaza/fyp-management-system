@@ -8,6 +8,8 @@ import Image from 'next/image';
 import { Card, StyledInput } from '../ui';
 import type { ShowDialog } from '../../app/_components/PortalDialog';
 import PasswordResetFlow from './PasswordResetFlow';
+import { normalizeRollNo } from '../../lib/rollNo';
+import { useRetryCountdown } from './useRetryCountdown';
 
 export default function LoginView({
   onRegister,
@@ -22,15 +24,21 @@ export default function LoginView({
 }) {
   const [isResetMode, setIsResetMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [rollNo, setRollNo] = useState('');
+  const [blockedRollNo, setBlockedRollNo] = useState('');
+  const cooldown = useRetryCountdown();
+  const remaining = normalizeRollNo(rollNo) === blockedRollNo ? cooldown.remaining : '';
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const formData = new FormData(event.currentTarget);
-    const rollNo = String(formData.get('rollNo') || '').trim();
+    const loginRollNo = normalizeRollNo(formData.get('rollNo'));
     const password = String(formData.get('password') || '');
 
-    if (!rollNo || !password) {
+    if (isLoading || (loginRollNo === blockedRollNo && cooldown.isWaiting())) return;
+
+    if (!loginRollNo || !password) {
       showDialog({
         title: 'Missing information',
         message: 'Enter your roll number and password to continue.',
@@ -43,11 +51,19 @@ export default function LoginView({
     try {
       const result = await signIn('credentials', {
         redirect: false,
-        rollNo,
+        rollNo: loginRollNo,
         password,
       });
 
       if (result?.error) {
+        const delay = /^LOGIN_RATE_LIMITED:(\d{1,3})$/.exec(result.error);
+        if (delay && cooldown.start(Number(delay[1]))) {
+          setBlockedRollNo(loginRollNo);
+          if (Number(delay[1]) === 0) {
+            showDialog({ title: 'Too many login attempts', message: 'You can try signing in again now.' });
+          }
+          return;
+        }
         showDialog({
           title: 'Login failed',
           message: result.error,
@@ -128,6 +144,8 @@ export default function LoginView({
                     icon={User}
                     id="login-roll-no"
                     name="rollNo"
+                    value={rollNo}
+                    onChange={(event) => setRollNo(event.target.value)}
                     type="text"
                     required
                     placeholder="Enter your ID"
@@ -161,14 +179,17 @@ export default function LoginView({
                 </div>}
 
                 <button
-                  disabled={isLoading}
+                  disabled={isLoading || Boolean(remaining)}
                   type="submit"
                   className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55"
                 >
                   {isLoading ? <Loader2 className="animate-spin" size={18} /> : null}
-                  {isLoading ? 'Signing in...' : 'Sign in'}
-                  {!isLoading ? <ArrowRight size={18} /> : null}
+                  {isLoading ? 'Signing in...' : remaining ? `Try again in ${remaining}` : 'Sign in'}
+                  {!isLoading && !remaining ? <ArrowRight size={18} /> : null}
                 </button>
+                <p role="status" className="sr-only">
+                  {remaining ? 'Sign-in is temporarily limited. The button shows when you can try again.' : ''}
+                </p>
               </form>
             </div>
 

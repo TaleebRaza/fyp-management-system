@@ -14,11 +14,12 @@ test('login keeps throttling and writes ordered around password verification', a
   assert.match(authRoute, /login:account:\$\{hashRateLimitIdentifier\(normalizedRollNo\)\}/);
   assert.match(authRoute, /getLoginRateLimitStatus\([\s\S]*?LOGIN_ATTEMPT_LIMIT[\s\S]*?LOGIN_IP_ATTEMPT_LIMIT/);
   assert.match(rateLimit, /RateLimit\.find\(\{[\s\S]*?identifier: \{ \$in:/);
-  assert.match(rateLimit, /\.select\('identifier count'\)\.lean/);
+  assert.match(rateLimit, /createdAt: \{ \$gt: cutoff \}/);
+  assert.match(rateLimit, /\.select\('identifier count createdAt'\)\.lean/);
   assert.match(authRoute, /consumeRateLimit\([\s\S]*?LOGIN_ATTEMPT_LIMIT/);
   assert.match(authRoute, /login:ip:/);
   assert.match(authRoute, /getTrustedClientIp/);
-  assert.match(authRoute, /clearRateLimit\(loginRateLimitIdentifier\)/);
+  assert.match(authRoute, /clearRateLimit\(loginRateLimitIdentifier, rateLimitStatus\.account\)/);
   assert.match(authRoute, /await Promise\.all\(\[\s*clearRateLimit/);
   assert.match(authRoute, /\$eq: \['\$lastLoginMonth', currentMonth\]/);
   assert.match(authRoute, /\$add: \[\{ \$ifNull: \['\$monthlyLoginCount', 0\] \}, 1\]/);

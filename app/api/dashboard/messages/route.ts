@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { ClientSession } from 'mongoose';
 
 import { APP_SETTINGS } from '../../../../config/appSettings';
-import { consumeRateLimitDimensions } from '../../../../lib/rateLimit';
+import { consumeRateLimitDimensions, rateLimitResponse } from '../../../../lib/rateLimit';
 import { requireCurrentUser, type CurrentUser } from '../../../../lib/security/auth';
 import { isRecord } from '../../../../lib/security/input';
 import { JSON_BODY_LIMITS, readBoundedJson } from '../../../../lib/security/request';
@@ -221,7 +221,7 @@ export async function POST(req: NextRequest) {
     20
   );
   if (!rateLimit.allowed) {
-    return NextResponse.json({ error: 'Too many reply attempts. Please try again later.' }, { status: 429 });
+    return rateLimitResponse('Too many reply attempts. Please try again later.', rateLimit.resetAt);
   }
 
   let audioKey = '';

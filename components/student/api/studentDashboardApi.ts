@@ -93,6 +93,17 @@ export async function getStudentSupervisors(): Promise<AvailableSupervisor[]> {
   return Array.isArray(data) ? (data as AvailableSupervisor[]) : [];
 }
 
+export async function getStudentFines(signal: AbortSignal) {
+  const response = await fetch('/api/dashboard/student?scope=fines', { cache: 'no-store', signal });
+  const data = await readJson<Pick<StudentDashboardData, 'fineRestriction' | 'teamFineRestriction'> & {
+    fineRestrictions: StudentDashboardData['fineRestrictions'] | null;
+    lateRegistrationDays: number;
+    lateRegistrationFine: number;
+  }>(response);
+  if (!response.ok) throw new Error(readError(data, 'Failed to load fine status.'));
+  return data;
+}
+
 export async function getStudentTemplates(stage: string): Promise<WordTemplate[]> {
   const response = await fetch(`/api/templates?stage=${encodeURIComponent(stage)}`);
   const data = await readJson<TemplatesResponse>(response);

@@ -69,7 +69,10 @@ function fixture() {
     require: (name) => {
       const modules = {
         'node:crypto': { randomInt: () => 123456 }, '../../models/User': model, '../mongodb': async () => {},
-        '../rateLimit': { consumeRateLimitDimensions: async () => ({ allowed: !state.limited }) },
+        '../rateLimit': {
+          consumeRateLimitDimensions: async () => ({ allowed: !state.limited, resetAt: Date.now() + 900_000 }),
+          rateLimitRejection: (error) => ({ status: 429, body: { error, code: 'RATE_LIMITED' } }),
+        },
         '../security/input': input, '../security/password': password, './passwordResetCredentials': credentials,
         '../mailer': { isEmailConfigured: () => true, sendNotificationEmail: async (...args) => { state.sent.push(args); if (state.beforeSend) await state.beforeSend(); return state.delivered; } },
       };

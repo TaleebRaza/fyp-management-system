@@ -24,6 +24,11 @@ import {
 const LOGIN_ATTEMPT_LIMIT = 5;
 const LOGIN_IP_ATTEMPT_LIMIT = 25;
 
+function loginCooldownError(resetAt: number) {
+  const seconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000));
+  return new Error(`LOGIN_RATE_LIMITED:${seconds}`);
+}
+
 async function measureLoginPhase<T>(
   phases: Record<string, number>,
   name: string,
@@ -83,7 +88,7 @@ const handler = NextAuth({
             )
           );
           if (rateLimitStatus.accountExceeded || rateLimitStatus.ipExceeded) {
-            throw new Error('Too many login attempts. Please try again in 15 minutes.');
+            throw loginCooldownError(rateLimitStatus.resetAt);
           }
 
           const denyLogin = async () => {
@@ -96,7 +101,10 @@ const handler = NextAuth({
               ])
             );
             if (!accountRateLimit.allowed || ipRateLimit?.allowed === false) {
-              throw new Error('Too many login attempts. Please try again in 15 minutes.');
+              throw loginCooldownError(Math.max(
+                accountRateLimit.allowed ? 0 : accountRateLimit.resetAt,
+                ipRateLimit && !ipRateLimit.allowed ? ipRateLimit.resetAt : 0
+              ));
             }
             throw new Error('Invalid roll number or password.');
           };
@@ -169,7 +177,7 @@ const handler = NextAuth({
               : Promise.resolve();
 
             await Promise.all([
-              clearRateLimit(loginRateLimitIdentifier),
+              clearRateLimit(loginRateLimitIdentifier, rateLimitStatus.account),
               User.updateOne(
                 { _id: user._id },
                 [{

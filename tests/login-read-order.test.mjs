@@ -39,11 +39,11 @@ test('locked logins never read credentials, verify passwords or run the legacy s
     require: (name) => { assert.ok(name in modules, `Unexpected import ${name}`); return modules[name]; },
   });
   const pending = options.providers[0].authorize({ rollNo: 'TEST', password: 'test-password' }, { headers: {} });
-  const rejected = assert.rejects(pending, /Too many login attempts/);
+  const rejected = assert.rejects(pending, /LOGIN_RATE_LIMITED:\d+/);
   await new Promise(setImmediate);
   const lookupsWhileLimitPending = lookups;
   assert.equal(verifications, 0);
-  finishLimits({ accountExceeded: true, ipExceeded: false });
+  finishLimits({ accountExceeded: true, ipExceeded: false, resetAt: Date.now() + 42_000 });
   await rejected;
   assert.equal(lookupsWhileLimitPending, 0, 'credential reads must wait for throttling');
   assert.equal(lookups, 0, 'locked requests must not read credentials or run the legacy scan');

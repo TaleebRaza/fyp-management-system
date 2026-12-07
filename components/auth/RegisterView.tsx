@@ -8,6 +8,7 @@ import type { ShowDialog } from '../../app/_components/PortalDialog';
 import type { RegistrationPolicyDto } from '../../types/registrationPolicy';
 import { isValidRollNo, normalizeRollNo } from '../../lib/rollNo';
 import { isValidRegistrationEmailAddress } from '../../lib/security/input';
+import { useRetryCountdown } from './useRetryCountdown';
 
 export type RegistrationSupervisor = {
   _id: string;
@@ -34,6 +35,7 @@ export default function RegisterView({
   const [batch, setBatch] = useState('');
   const [supervisor, setSupervisor] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const cooldown = useRetryCountdown();
 
   if (registrationPolicy.isOpen === false) {
     return (
@@ -76,6 +78,7 @@ export default function RegisterView({
 
   const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isLoading || cooldown.isWaiting()) return;
     const registrationData = new FormData(event.currentTarget);
     const name = String(registrationData.get('name') || '').trim();
     const email = String(registrationData.get('email') || '').trim().toLowerCase();
@@ -114,6 +117,9 @@ export default function RegisterView({
       });
       const data = await response.json();
       if (!response.ok) {
+        if (response.status === 429 && data.code === 'RATE_LIMITED' && cooldown.start(data.retryAfterSeconds) && data.retryAfterSeconds > 0) {
+          return;
+        }
         if (data.code === 'REGISTRATION_CLOSED') {
           await refreshRegistrationPolicy();
         }
@@ -207,7 +213,10 @@ export default function RegisterView({
                   <p className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">Optional. Supervisors at full capacity are disabled.</p>
                 </div>
               </div>
-              <button disabled={isLoading} type="submit" className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55">{isLoading ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle size={18} />}{isLoading ? 'Creating account...' : 'Register now'}</button>
+              <button disabled={isLoading || Boolean(cooldown.remaining)} type="submit" className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55">{isLoading ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle size={18} />}{isLoading ? 'Creating account...' : cooldown.remaining ? `Try again in ${cooldown.remaining}` : 'Register now'}</button>
+              <p role="status" className="sr-only">
+                {cooldown.remaining ? 'Registration is temporarily limited. The button shows when you can try again.' : ''}
+              </p>
             </form>
           </div>
           <div className="border-t border-[var(--color-border)] bg-[var(--color-surface-muted)] px-5 py-4 text-center sm:px-6"><p className="text-sm text-[var(--color-text-muted)]">Already have an account? <button type="button" onClick={onBack} className="font-semibold text-[var(--color-text-strong)] underline-offset-4 transition-colors hover:text-[var(--color-accent)] hover:underline">Sign in</button></p></div>

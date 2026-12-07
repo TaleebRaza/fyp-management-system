@@ -80,6 +80,7 @@ const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDial
     headline,
     isLoading,
     refreshDashboard: fetchData,
+    refreshFines,
     refreshSupervisors: fetchSupervisors,
   } = useStudentDashboardData({
     userId: currentUserId,
@@ -131,7 +132,7 @@ const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDial
   } = useStudentTemplates({ currentStage, showDialog });
   useStudentFineRefresh({
     isFineRestricted,
-    refreshDashboard: fetchData,
+    refreshFines,
   });
   const {
     selectedSupervisorId,

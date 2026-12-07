@@ -1,3 +1,4 @@
+import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../../lib/publicContentCache';
 import { NextRequest, NextResponse } from 'next/server';
 import connectToDatabase from '../../../../lib/mongodb';
 import User from '../../../../models/User';
@@ -297,6 +298,7 @@ export async function POST(req: NextRequest) {
 
         });
 
+        invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
         await recordCurrentUserActivity('supervisor-student-migrated', currentUser);
         return NextResponse.json(
           { message: 'Student migrated successfully. Project status and timeline were preserved.' },
@@ -347,6 +349,7 @@ export async function POST(req: NextRequest) {
           project.supervisorNotifications = undefined;
           await project.save({ session });
         });
+        invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
         await recordCurrentUserActivity('supervisor-team-removed', currentUser);
         return NextResponse.json({ message: 'Team removed successfully.' }, { status: 200 });
       } catch (error) {

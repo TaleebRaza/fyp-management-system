@@ -1,3 +1,4 @@
+import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../lib/publicContentCache';
 import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { withSharedWriteTransaction, TransactionBusyError } from '../../../lib/transaction';
@@ -26,7 +27,7 @@ import {
 } from '../../../lib/security/input';
 import { createProjectWithUniqueInviteCode } from '../../../lib/projectCreation';
 import { createSupervisorJoinNotification } from '../../../lib/supervisorJoinNotification';
-import { consumeRateLimitDimensions } from '../../../lib/rateLimit';
+import { consumeRateLimitDimensions, rateLimitResponse } from '../../../lib/rateLimit';
 import {
   capacityReservationError,
   reserveSupervisorProjectSlot,
@@ -94,10 +95,7 @@ export async function POST(req: NextRequest) {
     );
 
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Too many registration attempts. Please try again in an hour.' },
-        { status: 429 }
-      );
+      return rateLimitResponse('Too many registration attempts. Try again later.', rateLimit.resetAt);
     }
 
     // The client-side lock is only informational. This server check is authoritative.
@@ -221,6 +219,7 @@ export async function POST(req: NextRequest) {
         return { newStudent, registrationPunishment };
       });
 
+      if (supervisorId) invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
       await recordPortalActivity({
         action: 'student-registered',
         actorId: newStudent._id.toString(),

@@ -1,3 +1,4 @@
+import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../../lib/publicContentCache';
 import { isProjectGraded, GRADED_PROJECT_LOCK_MESSAGE } from '../../../../lib/gradedProject';
 import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
@@ -83,8 +84,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid student account.' }, { status: 400 });
     }
 
+    const data = req.nextUrl.searchParams.get('scope') === 'fines'
+      ? await readStudentFines(currentUser)
+      : await getStudentDashboard(currentUser);
     return NextResponse.json(
-      await getStudentDashboard(currentUser),
+      data,
       {
         status: 200,
         headers: { 'Cache-Control': 'no-store, max-age=0' },
@@ -96,11 +100,99 @@ export async function GET(req: NextRequest) {
   }
 }
 
+async function readStudentFines(student: Parameters<typeof getStudentDashboard>[0]) {
+  const [project, policyDocument] = await Promise.all([
+    Project.findOne({ members: student.id }).select('members').lean(),
+    getOrCreateRegistrationPolicy(),
+  ]);
+  const policy = serializeRegistrationPolicy(policyDocument);
+  const fine = buildFineRestriction(student);
+  const teamFineRestriction = project
+    ? await getTeamFineRestriction(project._id, student.id, project.members)
+    : null;
+  return {
+    fineRestriction: fine ? { ...fine, payment: policy.finePayment } : null,
+    teamFineRestriction,
+    fineRestrictions: fine || teamFineRestriction ? policy.fineRestrictions : null,
+    lateRegistrationDays: fine?.lateRegistrationFine?.daysLate ?? 0,
+    lateRegistrationFine: fine?.lateRegistrationFine?.amount ?? 0,
+  };
+}
+
+function readProposalSubmission(body: Record<string, unknown>) {
+  const title = normalizeText(body.title, 200);
+  const description = normalizeText(body.desc, 2_000);
+  const tools = normalizeText(body.tools, 1_000);
+  const pdfUrl = typeof body.pdfUrl === 'string' ? body.pdfUrl.trim() : '';
+  if (!title || !description || !tools || !pdfUrl) {
+    return NextResponse.json({ error: 'Title, description, tools, and a PDF are required.' }, { status: 400 });
+  }
+
+  const hasDomainArrayPayload = Object.prototype.hasOwnProperty.call(body, 'domains');
+  const legacyDomainText = String(body.domain || '').trim();
+  let selectedDomainIds: string[] = [];
+
+  if (hasDomainArrayPayload) {
+    const domainValidation = validateProjectDomainIds(body.domains);
+
+    if (!domainValidation.isArray) {
+      return NextResponse.json(
+        { error: 'Project domains must be submitted as a list.' },
+        { status: 400 }
+      );
+    }
+
+    if (domainValidation.invalid.length > 0) {
+      return NextResponse.json(
+        {
+          error: 'One or more selected project domains are invalid.',
+          invalidDomains: domainValidation.invalid,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (domainValidation.ids.length === 0) {
+      return NextResponse.json(
+        { error: 'Select at least one project domain.' },
+        { status: 400 }
+      );
+    }
+
+    selectedDomainIds = domainValidation.ids;
+  } else {
+    // Transitional support for the current free-text UI.
+    // Once the checkbox UI is installed, requests will always use `domains`.
+    selectedDomainIds = normalizeProjectDomainIds([], legacyDomainText);
+
+    if (!legacyDomainText && selectedDomainIds.length === 0) {
+      return NextResponse.json(
+        { error: 'Select at least one project domain.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  const normalizedDomainText = formatProjectDomainLabels(
+    selectedDomainIds,
+    legacyDomainText
+  );
+
+  const uploadedKey = normalizeStorageKey(pdfUrl);
+  if (!uploadedKey || !uploadedKey.startsWith('proposals/')) {
+    return NextResponse.json({ error: 'Invalid uploaded PDF.' }, { status: 400 });
+  }
+  return { title, description, tools, selectedDomainIds, normalizedDomainText, uploadedKey };
+}
+
 export async function POST(req: NextRequest) {
   let release: (() => void) | undefined;
   try {
     const json = await readBoundedJson(req, JSON_BODY_LIMITS.form);
-    if (json.ok && isRecord(json.value) && json.value.action === 'submitProject') {
+    const proposal = json.ok && isRecord(json.value) && json.value.action === 'submitProject'
+      ? readProposalSubmission(json.value)
+      : null;
+    if (proposal && !(proposal instanceof Response)) {
       try {
         release = await workAdmission.proposal();
       } catch (error) {
@@ -113,7 +205,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const currentUser = await requireCurrentUser<NonNullable<Parameters<typeof buildFineRestriction>[0]>>(
-      req, ['student'], json.ok && isRecord(json.value) && json.value.action === 'submitProject'
+      req, ['student'], proposal && !(proposal instanceof Response)
         ? 'lateRegistrationDays lateRegistrationFine lateRegistrationFineStatus registrationPunishment'
         : undefined
     );
@@ -196,6 +288,7 @@ export async function POST(req: NextRequest) {
           actor: 'student',
           enforceStudentCooldown: true,
         });
+        invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
         await recordCurrentUserActivity('student-academic-details-updated', currentUser);
         return NextResponse.json(result, { status: 200 });
       } catch (error) {
@@ -395,6 +488,7 @@ export async function POST(req: NextRequest) {
           return { queuedDeletionBytes, leftTeam };
         });
 
+        invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
         await recordCurrentUserActivity('student-supervisor-updated', currentUser);
 
         return NextResponse.json(
@@ -479,6 +573,7 @@ export async function POST(req: NextRequest) {
         }
 
       });
+      invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
       await recordCurrentUserActivity('student-supervisor-updated', currentUser);
       return NextResponse.json({ message: 'Supervisor successfully assigned to your team!' }, { status: 200 });
     }
@@ -504,20 +599,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized student submission.' }, { status: 401 });
     }
 
+    if (proposal instanceof Response) return proposal;
+    if (!proposal) return NextResponse.json({ error: 'Invalid student submission.' }, { status: 400 });
+    const { title, description, tools, selectedDomainIds, normalizedDomainText, uploadedKey } = proposal;
+    if (!uploadedKey.startsWith(`proposals/${submissionStudentId}/`)) {
+      return NextResponse.json({ error: 'Invalid uploaded PDF.' }, { status: 400 });
+    }
+
     const triggeringProject = await Project.findOne({ members: submissionStudentId })
       .select('_id members')
       .lean();
     if (!triggeringProject) {
       return NextResponse.json({ error: 'Project record not found for this student.' }, { status: 409 });
     }
-    const title = normalizeText(body.title, 200);
-    const description = normalizeText(body.desc, 2_000);
-    const tools = normalizeText(body.tools, 1_000);
-    const pdfUrl = typeof body.pdfUrl === 'string' ? body.pdfUrl.trim() : '';
-    if (!title || !description || !tools || !pdfUrl) {
-      return NextResponse.json({ error: 'Title, description, tools, and a PDF are required.' }, { status: 400 });
-    }
-
     const submissionFineRestriction = buildFineRestriction(currentUser);
     const submissionTeamFineRestriction = await getTeamFineRestriction(
       triggeringProject._id,
@@ -545,62 +639,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const hasDomainArrayPayload = Object.prototype.hasOwnProperty.call(body, 'domains');
-    const legacyDomainText = String(body.domain || '').trim();
-    let selectedDomainIds: string[] = [];
-
-    if (hasDomainArrayPayload) {
-      const domainValidation = validateProjectDomainIds(body.domains);
-
-      if (!domainValidation.isArray) {
-        return NextResponse.json(
-          { error: 'Project domains must be submitted as a list.' },
-          { status: 400 }
-        );
-      }
-
-      if (domainValidation.invalid.length > 0) {
-        return NextResponse.json(
-          {
-            error: 'One or more selected project domains are invalid.',
-            invalidDomains: domainValidation.invalid,
-          },
-          { status: 400 }
-        );
-      }
-
-      if (domainValidation.ids.length === 0) {
-        return NextResponse.json(
-          { error: 'Select at least one project domain.' },
-          { status: 400 }
-        );
-      }
-
-      selectedDomainIds = domainValidation.ids;
-    } else {
-      // Transitional support for the current free-text UI.
-      // Once the checkbox UI is installed, requests will always use `domains`.
-      selectedDomainIds = normalizeProjectDomainIds([], legacyDomainText);
-
-      if (!legacyDomainText && selectedDomainIds.length === 0) {
-        return NextResponse.json(
-          { error: 'Select at least one project domain.' },
-          { status: 400 }
-        );
-      }
-    }
-
-    const normalizedDomainText = formatProjectDomainLabels(
-      selectedDomainIds,
-      legacyDomainText
-    );
-
     const fingerprint = generateFingerprint(title);
-
-    const uploadedKey = normalizeStorageKey(pdfUrl);
-    if (!uploadedKey || !uploadedKey.startsWith(`proposals/${submissionStudentId}/`)) {
-      return NextResponse.json({ error: 'Invalid uploaded PDF.' }, { status: 400 });
-    }
 
     const submission = await finalizeUploadReservation({
       key: uploadedKey,

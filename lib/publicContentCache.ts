@@ -72,5 +72,9 @@ export const getPublicRegistrationPolicy = getCachedRegistrationPolicy;
 export const getPublicSupervisors = getCachedSupervisors;
 
 export function invalidatePublicContent(tag: string) {
-  revalidateTag(tag, 'max');
+  try {
+    revalidateTag(tag, tag === PUBLIC_HEADLINE_TAG ? 'max' : { expire: 0 });
+  } catch {
+    console.error('public_content_invalidation_failed', tag);
+  }
 }

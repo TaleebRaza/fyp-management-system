@@ -5,7 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { BUCKET_NAME, getS3Client } from '../../../../lib/s3-client';
 import connectToDatabase from '../../../../lib/mongodb';
 import { requireCurrentUser } from '../../../../lib/security/auth';
-import { consumeRateLimitDimensions } from '../../../../lib/rateLimit';
+import { consumeRateLimitDimensions, rateLimitResponse } from '../../../../lib/rateLimit';
 import {
   cancelUploadReservation,
   reserveUpload,
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
 
     const rateLimit = await consumeRateLimitDimensions('voice-upload', currentUser.id, req.headers, 30);
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Too many upload requests. Please try again later.' }, { status: 429 });
+      return rateLimitResponse('Too many upload requests. Please try again later.', rateLimit.resetAt);
     }
 
     await connectToDatabase();

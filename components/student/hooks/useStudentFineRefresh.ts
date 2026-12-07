@@ -4,23 +4,29 @@ import { useEffect } from 'react';
 
 type UseStudentFineRefreshOptions = {
   isFineRestricted: boolean;
-  refreshDashboard: () => Promise<void>;
+  refreshFines: (signal: AbortSignal) => Promise<void>;
 };
 
 export function useStudentFineRefresh({
   isFineRestricted,
-  refreshDashboard,
+  refreshFines,
 }: UseStudentFineRefreshOptions): void {
   useEffect(() => {
     if (!isFineRestricted) return;
 
+    let request: AbortController | undefined;
     const refreshFineStatus = () => {
       if (document.visibilityState === 'visible') {
-        void refreshDashboard().catch(() => {});
+        request?.abort();
+        request = new AbortController();
+        void refreshFines(request.signal).catch(() => {});
       }
     };
 
     document.addEventListener('visibilitychange', refreshFineStatus);
-    return () => document.removeEventListener('visibilitychange', refreshFineStatus);
-  }, [isFineRestricted, refreshDashboard]);
+    return () => {
+      request?.abort();
+      document.removeEventListener('visibilitychange', refreshFineStatus);
+    };
+  }, [isFineRestricted, refreshFines]);
 }

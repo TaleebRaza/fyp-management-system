@@ -2,17 +2,24 @@ import RateLimit from '../models/RateLimit';
 import { createHash } from 'node:crypto';
 
 type HeaderSource = Pick<Headers, 'get'>;
+const WINDOW_MS = 15 * 60 * 1000;
+
+type Counter = { count: number; createdAt: Date };
 
 type RateLimitResult = {
   allowed: boolean;
   count: number;
   remaining: number;
   maxRequests: number;
+  windowStartedAt: Date;
+  resetAt: number;
 };
 
 type LoginRateLimitStatus = {
   accountExceeded: boolean;
   ipExceeded: boolean;
+  resetAt: number;
+  account: Counter | undefined;
 };
 
 function normalizeRateLimitIdentifier(identifier: string) {
@@ -43,26 +50,35 @@ export async function consumeRateLimit(identifier: string, maxRequests: number):
     throw new Error('Rate limit maxRequests must be a positive integer.');
   }
 
-  const record = await RateLimit.findOneAndUpdate(
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - WINDOW_MS);
+  const expired = { $lte: [{ $ifNull: ['$createdAt', cutoff] }, cutoff] };
+  const previousCount = { $ifNull: ['$count', 0] };
+  const previous = await RateLimit.findOneAndUpdate(
     { identifier: normalizedIdentifier },
-    {
-      $inc: { count: 1 },
-      $setOnInsert: { createdAt: new Date() },
-    },
-    {
-      upsert: true,
-      returnDocument: 'after',
-      setDefaultsOnInsert: true,
-    }
-  );
-
-  const count = typeof record.count === 'number' ? record.count : 0;
+    [{ $set: {
+      createdAt: { $cond: [expired, now, '$createdAt'] },
+      count: { $cond: [
+        expired, 1, { $cond: [
+          { $lt: [previousCount, maxRequests] }, { $add: [previousCount, 1] }, previousCount,
+        ] },
+      ] },
+    } }],
+    { upsert: true, returnDocument: 'before', updatePipeline: true, setDefaultsOnInsert: false }
+  ).lean<Counter>();
+  const active = previous?.createdAt && previous.createdAt > cutoff ? previous : null;
+  const used = active?.count ?? 0;
+  const allowed = used < maxRequests;
+  const count = allowed ? used + 1 : used;
+  const windowStartedAt = active?.createdAt ?? now;
 
   return {
-    allowed: count <= maxRequests,
+    allowed,
     count,
     remaining: Math.max(maxRequests - count, 0),
     maxRequests,
+    windowStartedAt,
+    resetAt: windowStartedAt.getTime() + WINDOW_MS,
   };
 }
 
@@ -79,14 +95,21 @@ export async function getLoginRateLimitStatus(
     throw new Error('Rate limit maxRequests must be a positive integer.');
   }
 
+  const cutoff = new Date(Date.now() - WINDOW_MS);
   const records = await RateLimit.find({
     identifier: { $in: ipKey ? [accountKey, ipKey] : [accountKey] },
-  }).select('identifier count').lean<Array<{ identifier: string; count: number }>>();
-  const counts = new Map(records.map((record) => [record.identifier, record.count]));
+    createdAt: { $gt: cutoff },
+  }).select('identifier count createdAt').lean<Array<Counter & { identifier: string }>>();
+  const account = records.find((record) => record.identifier === accountKey);
+  const ip = records.find((record) => record.identifier === ipKey);
+  const accountReset = account && account.count >= accountLimit ? account.createdAt.getTime() + WINDOW_MS : 0;
+  const ipReset = ip && ip.count >= ipLimit ? ip.createdAt.getTime() + WINDOW_MS : 0;
 
   return {
-    accountExceeded: (counts.get(accountKey) || 0) >= accountLimit,
-    ipExceeded: ipKey ? (counts.get(ipKey) || 0) >= ipLimit : false,
+    accountExceeded: accountReset > 0,
+    ipExceeded: ipReset > 0,
+    resetAt: Math.max(accountReset, ipReset),
+    account,
   };
 }
 
@@ -99,10 +122,11 @@ export async function isRateLimitExceeded(identifier: string, maxRequests: numbe
   return Boolean(await RateLimit.exists({
     identifier: normalizedIdentifier,
     count: { $gte: maxRequests },
+    createdAt: { $gt: new Date(Date.now() - WINDOW_MS) },
   }));
 }
 
-export async function refundRateLimit(identifier: string) {
+export async function refundRateLimit(identifier: string, windowStartedAt: Date) {
   const normalizedIdentifier = normalizeRateLimitIdentifier(identifier);
 
   if (!normalizedIdentifier) return;
@@ -110,6 +134,7 @@ export async function refundRateLimit(identifier: string) {
   await RateLimit.updateOne(
     {
       identifier: normalizedIdentifier,
+      createdAt: windowStartedAt,
       count: { $gt: 0 },
     },
     {
@@ -118,10 +143,25 @@ export async function refundRateLimit(identifier: string) {
   );
 }
 
-export async function clearRateLimit(identifier: string) {
+export async function clearRateLimit(identifier: string, counter: Counter | undefined) {
   const normalizedIdentifier = normalizeRateLimitIdentifier(identifier);
-  if (!normalizedIdentifier) return;
-  await RateLimit.deleteOne({ identifier: normalizedIdentifier });
+  if (!normalizedIdentifier || !counter) return;
+  await RateLimit.deleteOne({ identifier: normalizedIdentifier, createdAt: counter.createdAt, count: counter.count });
+}
+
+export function rateLimitRejection(error: string, resetAt: number) {
+  const serverTime = Date.now();
+  const retryAfterSeconds = Math.max(0, Math.ceil((resetAt - serverTime) / 1000));
+  return {
+    body: { error, code: 'RATE_LIMITED', resetAt, serverTime, retryAfterSeconds },
+    status: 429,
+    headers: { 'Retry-After': String(retryAfterSeconds), 'Cache-Control': 'no-store' },
+  };
+}
+
+export function rateLimitResponse(error: string, resetAt: number) {
+  const { body, ...init } = rateLimitRejection(error, resetAt);
+  return Response.json(body, init);
 }
 
 export async function consumeRateLimitDimensions(
@@ -144,5 +184,6 @@ export async function consumeRateLimitDimensions(
     allowed: account.allowed && (ip?.allowed ?? true),
     account,
     ip,
+    resetAt: Math.max(account.allowed ? 0 : account.resetAt, ip && !ip.allowed ? ip.resetAt : 0),
   };
 }

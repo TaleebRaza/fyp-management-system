@@ -8,10 +8,10 @@ export function createPublicEtag(body: unknown) {
   return `"${createHash('sha256').update(JSON.stringify(body)).digest('base64url')}"`;
 }
 
-export function publicJson(request: PublicRequest, body: unknown) {
+export function publicJson(request: PublicRequest, body: unknown, cacheControl = PUBLIC_CACHE_CONTROL) {
   const etag = createPublicEtag(body);
   const headers = {
-    'Cache-Control': PUBLIC_CACHE_CONTROL,
+    'Cache-Control': cacheControl,
     ETag: etag,
   };
 

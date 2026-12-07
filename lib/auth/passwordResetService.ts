@@ -5,7 +5,7 @@ import { hashResetGrant, hashResetOtp, passwordResetSecret, verifyResetOtp } fro
 
 import connectToDatabase from '../mongodb';
 import User from '../../models/User';
-import { consumeRateLimitDimensions } from '../rateLimit';
+import { consumeRateLimitDimensions, rateLimitRejection } from '../rateLimit';
 import { hashPassword } from '../security/password';
 import { isPortalActivityActorRole, recordPortalActivity } from '../portalActivityLog';
 import { isEmailConfigured, sendNotificationEmail } from '../mailer';
@@ -24,7 +24,7 @@ const RESET_GRANT_EXPIRY_MS = 5 * 60 * 1000;
 const INVALID_CODE = 'The code is invalid, expired, or has reached its attempt limit. Request a new code.';
 const REQUEST_MESSAGE = 'If an eligible account exists, you will receive a reset code. Codes expire in 10 minutes. Allow two minutes between requests; after three emails, wait 24 hours.';
 
-type PasswordResetServiceResult = { status: number; body: Record<string, unknown> };
+type PasswordResetServiceResult = { status: number; body: Record<string, unknown>; headers?: HeadersInit };
 const result = (status: number, body: Record<string, unknown>): PasswordResetServiceResult => ({ status, body });
 
 export async function requestPasswordReset(
@@ -40,7 +40,7 @@ export async function requestPasswordReset(
   await connectToDatabase();
   const { email } = parsed.value;
   const limit = await consumeRateLimitDimensions('reset-request', email, headers, 20);
-  if (!limit.allowed) return result(429, { error: 'Too many requests. Please try again later.' });
+  if (!limit.allowed) return rateLimitRejection('Too many requests. Please try again later.', limit.resetAt);
 
   try {
     await dispatchPasswordReset(email);
@@ -111,7 +111,7 @@ export async function verifyPasswordResetOtp(input: unknown, headers: Headers): 
   await connectToDatabase();
   const { email, otp } = parsed.value;
   const limit = await consumeRateLimitDimensions('reset-verify', email, headers, 30);
-  if (!limit.allowed) return result(429, { error: 'Too many attempts. Please try again later.' });
+  if (!limit.allowed) return rateLimitRejection('Too many attempts. Please try again later.', limit.resetAt);
 
   // Reserve an attempt before comparing, so concurrent requests cannot bypass the limit.
   const user = await User.findOneAndUpdate({
@@ -144,7 +144,7 @@ export async function completePasswordReset(input: unknown, headers: Headers): P
   await connectToDatabase();
   const { email, resetToken, newPassword } = parsed.value;
   const limit = await consumeRateLimitDimensions('reset-complete', email, headers, 30);
-  if (!limit.allowed) return result(429, { error: 'Too many attempts. Please try again later.' });
+  if (!limit.allowed) return rateLimitRejection('Too many attempts. Please try again later.', limit.resetAt);
 
   const grant = hashResetGrant(email, resetToken);
   const filter = { ...passwordResetAccountFilter(email), resetCode: grant, resetCodeExpiry: { $gt: new Date() } };

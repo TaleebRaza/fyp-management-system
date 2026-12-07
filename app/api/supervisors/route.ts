@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     if (portal.paused) {
       return NextResponse.json({ code: 'PORTAL_PAUSED', error: portal.reason }, { status: 503 });
     }
-    return publicJson(req, await getPublicSupervisors());
+    return publicJson(req, await getPublicSupervisors(), 'public, no-cache');
     
   } catch (error) {
     console.error(

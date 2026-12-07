@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     const parsed = await readBoundedJson(req, 8 * 1024);
     if (!parsed.ok) return parsed.response;
     const response = await updateStudentEmail(student.id, parsed.value, req.headers);
-    return NextResponse.json(response.body, { status: response.status, headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(response.body, { status: response.status, headers: response.headers });
   } catch (error) {
     if (error instanceof WorkBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
     console.error('student_email_change_failed');

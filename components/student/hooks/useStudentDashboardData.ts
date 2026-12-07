@@ -5,6 +5,7 @@ import { normalizeProjectDomainIds } from '../../../config/projectDomains';
 import {
   getStudentDashboard,
   getStudentHeadline,
+  getStudentFines,
   getStudentSupervisors,
 } from '../api/studentDashboardApi';
 import { createStudentProjectDraft } from '../draft/studentProjectDraft';
@@ -83,6 +84,18 @@ export function useStudentDashboardData({
     }
   }, [applyDashboard, userId]);
 
+  const refreshFines = useCallback(async (signal: AbortSignal) => {
+    if (!data?.student || String(data.student._id) !== userId) return;
+    const { lateRegistrationDays, lateRegistrationFine, fineRestrictions, ...fines } = await getStudentFines(signal);
+    if (signal.aborted) return;
+    setData(current => current === data && current?.student ? {
+      ...current,
+      ...fines,
+      fineRestrictions: fineRestrictions ?? undefined,
+      student: { ...current.student, lateRegistrationDays, lateRegistrationFine },
+    } : current);
+  }, [data, userId]);
+
   const loadSupervisors = useCallback((): Promise<void> => {
     if (supervisorRequest.current) return supervisorRequest.current;
     setIsLoadingSupervisors(true);
@@ -159,6 +172,7 @@ export function useStudentDashboardData({
     isLoading,
     refreshHeadline,
     refreshDashboard,
+    refreshFines,
     refreshSupervisors,
   };
 }

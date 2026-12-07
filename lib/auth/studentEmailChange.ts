@@ -1,14 +1,14 @@
 import { randomInt } from 'node:crypto';
 import User from '../../models/User';
 import connectToDatabase from '../mongodb';
-import { consumeRateLimitDimensions } from '../rateLimit';
+import { consumeRateLimitDimensions, rateLimitRejection } from '../rateLimit';
 import { isRecord, isValidEmailAddress, normalizeEmailAddress } from '../security/input';
 import { verifyPassword } from '../security/password';
 import { isEmailConfigured, sendNotificationEmail } from '../mailer';
 import { hashResetOtp, passwordResetSecret, verifyResetOtp } from './passwordResetCredentials';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const result = (status: number, body: Record<string, unknown>) => ({ status, body });
+const result = (status: number, body: Record<string, unknown>) => ({ status, body, headers: { 'Cache-Control': 'no-store' } });
 
 export async function updateStudentEmail(userId: string, input: unknown, headers: Headers) {
   if (!isRecord(input) || !['request', 'confirm'].includes(String(input.action))) {
@@ -24,7 +24,7 @@ export async function updateStudentEmail(userId: string, input: unknown, headers
   if (!passwordResetSecret() || !isEmailConfigured()) return result(503, { error: 'Email verification is temporarily unavailable.' });
   await connectToDatabase();
   const limit = await consumeRateLimitDimensions(`student-email-${input.action}`, userId, headers, input.action === 'request' ? 5 : 20, input.action === 'request' ? 30 : 60);
-  if (!limit.allowed) return result(429, { error: 'Too many attempts. Please try again later.' });
+  if (!limit.allowed) return rateLimitRejection('Too many attempts. Please try again later.', limit.resetAt);
   const student = await User.findOne({ _id: userId, role: 'student', isActive: true })
     .select('email sessionVersion +password +pendingEmailChange +lastEmailChangeAt');
   if (!student) return result(401, { error: 'Student account unavailable.' });

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     if (portal.paused) {
       return NextResponse.json({ code: 'PORTAL_PAUSED', error: portal.reason }, { status: 503 });
     }
-    return publicJson(req, await getPublicRegistrationPolicy());
+    return publicJson(req, await getPublicRegistrationPolicy(), 'public, no-cache');
   } catch (error) {
     console.error('Registration policy read error:', error);
     return NextResponse.json(

@@ -56,6 +56,7 @@ function expression(value, record, now) {
   const [operator, args] = Object.entries(value)[0];
   if (operator === '$ifNull') return expression(args[0], record, now) ?? expression(args[1], record, now);
   if (operator === '$lte') return expression(args[0], record, now) <= expression(args[1], record, now);
+  if (operator === '$lt') return expression(args[0], record, now) < expression(args[1], record, now);
   if (operator === '$gt') return expression(args[0], record, now) > expression(args[1], record, now);
   if (operator === '$add') return args.reduce((sum, arg) => sum + expression(arg, record, now), 0);
   if (operator === '$cond') return expression(args[expression(args[0], record, now) ? 1 : 2], record, now);
@@ -98,13 +99,17 @@ function setup(overrides = {}) {
   vm.runInNewContext(rateCompiled, {
     exports: rateExports, Date: ClockDate, process: { env: { NODE_ENV: 'production' } },
     require: (name) => name === 'node:crypto' ? crypto : {
-      findOneAndUpdate: async ({ identifier }) => {
-        let record = state.rates.get(identifier);
-        if (!record || now - record.createdAt.getTime() >= 900_000) record = { count: 0, createdAt: new Date(now) };
-        record.count++;
-        state.rates.set(identifier, record);
-        return record;
-      },
+      findOneAndUpdate: ({ identifier }, [{ $set }], options) => ({
+        async lean() {
+          assert.equal(options.returnDocument, 'before');
+          assert.equal(options.upsert, true);
+          const previous = state.rates.get(identifier) ?? null;
+          const next = Object.fromEntries(Object.entries($set)
+            .map(([key, value]) => [key, expression(value, previous ?? {}, now)]));
+          state.rates.set(identifier, next);
+          return previous;
+        },
+      }),
     },
   });
   const exports = {};
@@ -118,8 +123,8 @@ function setup(overrides = {}) {
         'node:timers/promises': { setTimeout: async (ms) => { state.minimumWaits.push(ms); state.monotonic += ms; } },
         './passwordResetCredentials': credentials,
         '../mongodb': async () => {}, '../../models/User': model,
-        '../rateLimit': { consumeRateLimitDimensions: async (...args) => state.rateAllowed
-          ? rateExports.consumeRateLimitDimensions(...args) : { allowed: false } },
+        '../rateLimit': { ...rateExports, consumeRateLimitDimensions: async (...args) => state.rateAllowed
+          ? rateExports.consumeRateLimitDimensions(...args) : { allowed: false, resetAt: now + 900_000 } },
         '../security/password': { ...password, hashPassword: async (...args) => {
           if (state.beforeHash) await state.beforeHash();
           return password.hashPassword(...args);
@@ -408,6 +413,18 @@ test('real rate limiter enforces per-email and per-IP budgets and hashes identif
   const verify = setup();
   for (let i = 0; i < 30; i++) await verify.verifyPasswordResetOtp({ email: `missing${i}@student.uoh.edu.pk`, otp: '000000' }, requestHeaders);
   assert.equal((await verify.verifyPasswordResetOtp(input('000000'), requestHeaders)).status, 429);
+});
+
+test('expired throttle records reset even while the old records are still present', async () => {
+  const flow = setup();
+  for (let i = 0; i < 20; i++) await flow.requestPasswordReset({ email }, headers);
+  const blocked = await flow.requestPasswordReset({ email }, headers);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.retryAfterSeconds, 900);
+  assert.equal([...flow.state.rates.values()][0].count, 20);
+  flow.advance(900_000);
+  assert.equal((await flow.requestPasswordReset({ email }, headers)).status, 200);
+  assert.equal([...flow.state.rates.values()][0].count, 1);
 });
 
 test('missing/weak secrets fail closed and changing the server key invalidates stored OTPs', async () => {

@@ -531,7 +531,12 @@ async function runLoginScenario({
   } else {
     assert.equal(login.authenticated, false, `${scenario} must not issue an authenticated session.`);
     assert.equal(session.body?.user, undefined, `${scenario} must not expose an authenticated session.`);
-    assert.equal(callbackError(login.callback, baseUrl), expectedError, `${scenario} must preserve its rejection error.`);
+    const actualError = callbackError(login.callback, baseUrl);
+    if (expectedError instanceof RegExp) {
+      assert.match(actualError ?? '', expectedError, `${scenario} must report its rejection error.`);
+    } else {
+      assert.equal(actualError, expectedError, `${scenario} must preserve its rejection error.`);
+    }
   }
 }
 
@@ -611,7 +616,7 @@ async function runLoginBenchmark(models, fixture, baseUrl) {
       expectedOutcome: attempt <= 5 ? 'invalid-credentials' : 'rate-limited',
       expectedError: attempt <= 5
         ? 'Invalid roll number or password.'
-        : 'Too many login attempts. Please try again in 15 minutes.',
+        : /^LOGIN_RATE_LIMITED:(?:[1-9]\d{0,2})$/,
     });
   }
 
@@ -628,7 +633,7 @@ async function runLoginBenchmark(models, fixture, baseUrl) {
       expectedOutcome: attempt <= 25 ? 'invalid-credentials' : 'rate-limited',
       expectedError: attempt <= 25
         ? 'Invalid roll number or password.'
-        : 'Too many login attempts. Please try again in 15 minutes.',
+        : /^LOGIN_RATE_LIMITED:(?:[1-9]\d{0,2})$/,
     });
   }
 

@@ -1,3 +1,4 @@
+import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../../lib/publicContentCache';
 import { isProjectGraded, GRADED_PROJECT_LOCK_MESSAGE } from '../../../../lib/gradedProject';
 // app/api/project/join/route.ts
 import { NextRequest, NextResponse } from 'next/server';
@@ -8,7 +9,7 @@ import Project from '../../../../models/Project';
 import { normalizeProjectDomainIds } from '../../../../config/projectDomains';
 import { getTeamCapacity } from '../../../../config/appSettings';
 import { buildFineRestriction, FINE_RESTRICTION_CODE } from '../../../../lib/fineRestriction';
-import { consumeRateLimit, refundRateLimit } from '../../../../lib/rateLimit';
+import { consumeRateLimit, rateLimitResponse, refundRateLimit } from '../../../../lib/rateLimit';
 import { requireCurrentUser } from '../../../../lib/security/auth';
 import { JSON_BODY_LIMITS, readBoundedJson } from '../../../../lib/security/request';
 import { releaseSupervisorProjectSlot } from '../../../../lib/supervisorCapacity';
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest) {
     const rateLimitKey = `project-join:${currentUser.id}`;
     const attempt = await consumeRateLimit(rateLimitKey, 10);
     if (!attempt.allowed) {
-      return NextResponse.json({ error: 'Too many failed invite-code attempts. Try again later.' }, { status: 429 });
+      return rateLimitResponse('Too many failed invite-code attempts. Try again later.', attempt.resetAt);
     }
 
     const studentId = currentUser.id;
@@ -173,7 +174,12 @@ return NextResponse.json({ message: 'Successfully joined the team!' }, { status:
       });
 
       if (response.status === 200) {
-        await refundRateLimit(rateLimitKey);
+        invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
+        try {
+          await refundRateLimit(rateLimitKey, attempt.windowStartedAt);
+        } catch {
+          console.error('team_join_refund_failed');
+        }
         await recordCurrentUserActivity('student-team-joined', currentUser);
       }
       return response;

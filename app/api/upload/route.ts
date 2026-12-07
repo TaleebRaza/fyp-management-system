@@ -28,7 +28,7 @@ import {
   PROJECT_SUBMISSIONS_CLOSED_CODE,
   PROJECT_SUBMISSIONS_CLOSED_MESSAGE,
 } from '../../../lib/projectSubmissionPolicy';
-import { consumeRateLimitDimensions } from '../../../lib/rateLimit';
+import { consumeRateLimitDimensions, rateLimitResponse } from '../../../lib/rateLimit';
 import {
   cancelUploadReservation,
   reserveUpload,
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
 
     const rateLimit = await consumeRateLimitDimensions('pdf-upload', currentUser.id, req.headers, 20);
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Too many upload requests. Please try again later.' }, { status: 429 });
+      return rateLimitResponse('Too many upload requests. Please try again later.', rateLimit.resetAt);
     }
 
     await connectToDatabase();

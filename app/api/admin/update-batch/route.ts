@@ -1,3 +1,4 @@
+import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../../lib/publicContentCache';
 import { NextRequest, NextResponse } from 'next/server';
 import { AcademicResetError, resetStudentAcademicInfo } from '../../../../lib/academicReset';
 import { requireCurrentUser } from '../../../../lib/security/auth';
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
       actorRole: currentUser.role,
     });
 
+    invalidatePublicContent(PUBLIC_SUPERVISORS_TAG);
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     console.error('Update Batch Error:', error);
