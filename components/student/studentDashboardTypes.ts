@@ -14,6 +14,7 @@ export type WordTemplate = {
 };
 
 export type StudentSummary = {
+  _id?: string;
   email?: string;
   name?: string;
   program?: string;
