@@ -39,3 +39,31 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Unable to update portal status.' }, { status: 500 });
   }
 }
+
+export async function PATCH(req: NextRequest) {
+  try {
+    if (!await requireCurrentUser(req, ['admin'])) {
+      return NextResponse.json({ error: 'Administrator access is required.' }, { status: 403 });
+    }
+
+    const json = await readBoundedJson(req, JSON_BODY_LIMITS.control);
+    if (!json.ok) return json.response;
+    const body = json.value as { authenticatorEnabled?: unknown } | null;
+    if (typeof body?.authenticatorEnabled !== 'boolean') {
+      return NextResponse.json({ error: 'Choose whether the authenticator is on or off.' }, { status: 400 });
+    }
+    const { authenticatorEnabled } = body;
+
+    await SystemConfig.updateOne(
+      { configKey: PORTAL_CONFIG_KEY },
+      { $set: { authenticatorEnabled } },
+      { upsert: true }
+    );
+    invalidatePortalPauseCache();
+
+    return NextResponse.json({ authenticatorEnabled });
+  } catch (error) {
+    console.error('Authenticator setting update error:', error);
+    return NextResponse.json({ error: 'Unable to change the authenticator setting.' }, { status: 500 });
+  }
+}

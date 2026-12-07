@@ -88,6 +88,8 @@ const AdminDashboard = ({
   portalPaused = false,
   portalPauseReason = '',
   onPortalPauseChange,
+  authenticatorEnabled,
+  onAuthenticatorChange,
 }: AdminDashboardProps) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [studentsOpened, setStudentsOpened] = useState(false);
@@ -145,6 +147,41 @@ const AdminDashboard = ({
       defaultValue: portalPauseReason,
       placeholder: 'The portal is temporarily unavailable for maintenance.',
       onConfirm: (reason) => updatePortal(!portalPaused, reason),
+    });
+  };
+
+  const toggleAuthenticator = () => {
+    if (authenticatorEnabled === undefined) return;
+    const enabled = !authenticatorEnabled;
+    const action = enabled ? 'Turn on' : 'Turn off';
+
+    showDialog({
+      type: 'confirm',
+      title: `${action} student authenticator?`,
+      message: enabled
+        ? 'Students who have already enrolled can use their codes again. Other students must set up the app before using the portal.'
+        : 'Students can sign in with a password and use the portal without setting up the app. Existing setups are kept.',
+      confirmLabel: action,
+      onConfirm: async () => {
+        setIsUpdatingPortal(true);
+        try {
+          const response = await fetch('/api/admin/portal-status', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ authenticatorEnabled: enabled }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error);
+          onAuthenticatorChange?.(result.authenticatorEnabled);
+        } catch (error) {
+          showDialog({
+            title: 'Authenticator setting could not be saved',
+            message: error instanceof Error ? error.message : 'Please try again.',
+          });
+        } finally {
+          setIsUpdatingPortal(false);
+        }
+      },
     });
   };
 
@@ -366,6 +403,23 @@ const AdminDashboard = ({
           <p className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">{portalPaused ? 'The portal is paused for students and supervisors.' : 'The portal is open to students and supervisors.'}</p>
           {portalPaused && portalPauseReason && <p className="mt-3 rounded-xl bg-[var(--color-surface-muted)] p-3 text-sm">{portalPauseReason}</p>}
           <Button className="mt-5" variant={portalPaused ? 'primary' : 'danger'} disabled={isUpdatingPortal} onClick={togglePortal}><PauseCircle size={16} />{portalPaused ? 'Reopen portal' : 'Pause portal'}</Button>
+          <div className="mt-6 border-t border-[var(--color-border)] pt-5">
+            <h3 className="font-semibold">Student authenticator</h3>
+            <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">
+              {authenticatorEnabled === undefined ? 'Checking authenticator status…' : authenticatorEnabled
+                ? 'On. Students must set up an authenticator before using the portal.'
+                : 'Off. Students can sign in with their password and use the portal without setup.'}
+            </p>
+            <Button
+              className="mt-4"
+              variant="outline"
+              disabled={isUpdatingPortal || authenticatorEnabled === undefined}
+              onClick={toggleAuthenticator}
+            >
+              <LockKeyhole size={16} />
+              {authenticatorEnabled === false ? 'Turn on authenticator' : 'Turn off authenticator'}
+            </Button>
+          </div>
         </section>}
 
         {activeTab === 'logs' && <AdminActivityLogsPanel />}

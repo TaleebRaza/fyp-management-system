@@ -48,7 +48,7 @@ const StudentVivaWorkspace = dynamic(() => import('../student/StudentVivaWorkspa
   loading: () => <p role="status">Loading Viva workspace...</p>,
 });
 
-const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDialog }: StudentDashboardProps) => {
+const StudentDashboard = ({ isDarkMode = false, authenticatorEnabled = true, onToggleTheme, session, showDialog }: StudentDashboardProps) => {
   const [isVivaView, setIsVivaView] = useState(false);
 
   useVivaAccessRestriction(showDialog);
@@ -401,6 +401,7 @@ const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDial
         {activeTab === 'profile' && (
           <StudentProfileSection
             name={me?.name}
+            authenticatorEnabled={authenticatorEnabled}
             email={me?.email}
             showDialog={showDialog}
             currentProgramName={currentProgramName}

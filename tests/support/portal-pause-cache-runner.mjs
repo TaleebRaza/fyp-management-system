@@ -32,22 +32,22 @@ export async function runPortalPauseCacheIntegration(testDatabaseUri) {
     });
     Date.now = () => now;
     const initial = await Promise.all(Array.from({ length: 20 }, () => getPortalPause()));
-    assert.ok(initial.every(({ paused }) => paused === false));
+    assert.ok(initial.every(({ paused, authenticatorEnabled }) => paused === false && authenticatorEnabled === true));
     assert.equal(configReads, 1);
 
     await SystemConfig.updateOne(
       { configKey: 'portal' },
-      { $set: { portalPaused: true, portalPauseReason: 'Maintenance' } }
+      { $set: { portalPaused: true, portalPauseReason: 'Maintenance', authenticatorEnabled: false } }
     );
-    assert.equal((await getPortalPause()).paused, false);
+    assert.deepEqual(await getPortalPause(), { paused: false, reason: 'Open', authenticatorEnabled: true });
     assert.equal(configReads, 1);
 
     invalidatePortalPauseCache();
-    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance' });
+    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', authenticatorEnabled: false });
     assert.equal(configReads, 2);
 
     now += 5_001;
-    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance' });
+    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', authenticatorEnabled: false });
     assert.equal(configReads, 3);
   } finally {
     Date.now = originalNow;

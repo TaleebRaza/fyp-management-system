@@ -173,17 +173,18 @@ export async function consumeRateLimitDimensions(
 ) {
   const accountKey = `${scope}:account:${hashRateLimitIdentifier(accountIdentifier)}`;
   const clientIp = getTrustedClientIp(headers);
+  const ipKey = clientIp ? `${scope}:ip:${hashRateLimitIdentifier(clientIp)}` : null;
   const [account, ip] = await Promise.all([
     consumeRateLimit(accountKey, maxRequests),
-    clientIp
-      ? consumeRateLimit(`${scope}:ip:${hashRateLimitIdentifier(clientIp)}`, ipMaxRequests)
-      : Promise.resolve(null),
+    ipKey ? consumeRateLimit(ipKey, ipMaxRequests) : Promise.resolve(null),
   ]);
 
   return {
     allowed: account.allowed && (ip?.allowed ?? true),
     account,
     ip,
+    accountKey,
+    ipKey,
     resetAt: Math.max(account.allowed ? 0 : account.resetAt, ip && !ip.allowed ? ip.resetAt : 0),
   };
 }

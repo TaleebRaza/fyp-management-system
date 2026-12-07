@@ -15,6 +15,8 @@ type CurrentUserBase = {
   role: UserRole;
   name: string;
   rollNo: string;
+  sessionVersion: number;
+  authenticatorEnrolled: boolean;
 };
 
 export type CurrentUser<ExtraFields extends object = Record<never, never>> =
@@ -24,7 +26,8 @@ const USER_ROLES: UserRole[] = ['admin', 'supervisor', 'student'];
 
 export async function getCurrentUser<ExtraFields extends object = Record<never, never>>(
   req: NextRequest,
-  extraProjection?: string
+  extraProjection?: string,
+  allowUnenrolledStudent = false
 ): Promise<CurrentUser<ExtraFields> | null> {
   if (!isSameOriginMutation(req)) return null;
 
@@ -35,30 +38,37 @@ export async function getCurrentUser<ExtraFields extends object = Record<never, 
 
   await connectToDatabase();
   const query = User.findOne({ _id: token.id, isActive: true })
-    .select('_id role name rollNo sessionVersion');
+    .select('_id role name rollNo sessionVersion')
+    .select('+authenticatorEnrolledAt');
   if (extraProjection) query.select(extraProjection);
   const user = await query.lean();
 
   if (!user || !USER_ROLES.includes(user.role as UserRole)) return null;
 
-  const { _id, role, name, rollNo, sessionVersion, ...extraFields } =
+  const { _id, role, name, rollNo, sessionVersion, authenticatorEnrolledAt, ...extraFields } =
     user as unknown as Record<string, unknown>;
   if (Number(token.sessionVersion ?? 0) !== Number(sessionVersion ?? 0)) return null;
+  const authenticatorEnrolled = Boolean(authenticatorEnrolledAt);
+  if (role === 'student' && !authenticatorEnrolled && !allowUnenrolledStudent
+    && (await getPortalPause()).authenticatorEnabled) return null;
   return {
     ...extraFields,
     id: String(_id),
     role: role as UserRole,
     name: String(name || '').trim(),
     rollNo: String(rollNo || '').trim(),
+    sessionVersion: Number(sessionVersion ?? 0),
+    authenticatorEnrolled,
   } as CurrentUser<ExtraFields>;
 }
 
 export async function requireCurrentUser<ExtraFields extends object = Record<never, never>>(
   req: NextRequest,
   allowedRoles?: UserRole[],
-  extraProjection?: string
+  extraProjection?: string,
+  allowUnenrolledStudent = false
 ): Promise<CurrentUser<ExtraFields> | null> {
-  const currentUser = await getCurrentUser<ExtraFields>(req, extraProjection);
+  const currentUser = await getCurrentUser<ExtraFields>(req, extraProjection, allowUnenrolledStudent);
   if (!currentUser) return null;
 
   const [portal, vivaAccessRestricted] = await Promise.all([

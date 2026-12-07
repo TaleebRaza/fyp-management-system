@@ -4,12 +4,14 @@ import connectToDatabase from "../../../../lib/mongodb";
 import User from "../../../../models/User";
 import { buildRollNoRegex, normalizeRollNo } from "../../../../lib/rollNo";
 import { hashPassword, verifyPassword } from "../../../../lib/security/password";
+import { decryptAuthenticatorSecret, matchAuthenticatorStep } from "../../../../lib/auth/authenticator";
 import {
   clearRateLimit,
   consumeRateLimit,
   getLoginRateLimitStatus,
   getTrustedClientIp,
   hashRateLimitIdentifier,
+  refundRateLimit,
 } from "../../../../lib/rateLimit";
 import {
   isPortalActivityActorRole,
@@ -59,7 +61,8 @@ const handler = NextAuth({
       name: "Credentials",
       credentials: {
         rollNo: { label: "Roll No", type: "text" },
-        password: { label: "Password", type: "password" }
+        password: { label: "Password", type: "password" },
+        code: { label: "Authenticator code", type: "text" },
       },
       async authorize(credentials, request) {
         const startedAt = performance.now();
@@ -67,11 +70,13 @@ const handler = NextAuth({
         let outcome = 'rejected';
         try {
           const normalizedRollNo = normalizeRollNo(credentials?.rollNo);
-          const password = credentials?.password || "";
+          const password = typeof credentials?.password === 'string' ? credentials.password : '';
+          const code = typeof credentials?.code === 'string' ? credentials.code : '';
+          const invalidCredential = code
+            ? 'Invalid roll number or authenticator code.'
+            : 'Invalid roll number or password.';
 
-          if (!normalizedRollNo || !password) {
-            throw new Error("Invalid roll number or password.");
-          }
+          if (!normalizedRollNo || Boolean(password) === Boolean(code)) throw new Error(invalidCredential);
           const loginRateLimitIdentifier = `login:account:${hashRateLimitIdentifier(normalizedRollNo)}`;
           const clientIp = getTrustedClientIp(new Headers(request.headers as HeadersInit));
           const loginIpRateLimitIdentifier = clientIp
@@ -91,8 +96,8 @@ const handler = NextAuth({
             throw loginCooldownError(rateLimitStatus.resetAt);
           }
 
-          const denyLogin = async () => {
-            const [accountRateLimit, ipRateLimit] = await measureLoginPhase(phases, 'limits', () =>
+          const reserveAttempt = async () => {
+            const [account, ip] = await measureLoginPhase(phases, 'limits', () =>
               Promise.all([
                 consumeRateLimit(loginRateLimitIdentifier, LOGIN_ATTEMPT_LIMIT),
                 loginIpRateLimitIdentifier
@@ -100,34 +105,52 @@ const handler = NextAuth({
                   : Promise.resolve(null),
               ])
             );
-            if (!accountRateLimit.allowed || ipRateLimit?.allowed === false) {
+            if (!account.allowed || ip?.allowed === false) {
               throw loginCooldownError(Math.max(
-                accountRateLimit.allowed ? 0 : accountRateLimit.resetAt,
-                ipRateLimit && !ipRateLimit.allowed ? ipRateLimit.resetAt : 0
+                account.allowed ? 0 : account.resetAt,
+                ip && !ip.allowed ? ip.resetAt : 0
               ));
             }
-            throw new Error('Invalid roll number or password.');
+            return { account, ip };
+          };
+          const codeAttempt = code ? await reserveAttempt() : null;
+          const refundCodeAttempt = () => codeAttempt && Promise.all([
+            refundRateLimit(loginRateLimitIdentifier, codeAttempt.account.windowStartedAt),
+            loginIpRateLimitIdentifier && codeAttempt.ip
+              ? refundRateLimit(loginIpRateLimitIdentifier, codeAttempt.ip.windowStartedAt)
+              : undefined,
+          ]);
+          const denyLogin = async (): Promise<never> => {
+            if (!codeAttempt) await reserveAttempt();
+            throw new Error(invalidCredential);
           };
 
+          const projection = code
+            ? '_id role isActive name rollNo sessionVersion +authenticatorEnrolledAt +authenticatorSecret'
+            : '_id +password role isActive name rollNo sessionVersion';
           const [portal, user] = await Promise.all([
             measureLoginPhase(phases, 'portalStatus', getPortalPause),
             measureLoginPhase(phases, 'userLookup', async () => {
               let matchedUser = await User.findOne({ rollNo: normalizedRollNo })
-                .select('_id +password role isActive name rollNo sessionVersion').lean().exec();
+                .select(projection).lean().exec();
               // Legacy lookup stays behind throttling because its regex can scan unrelated accounts.
               if (!matchedUser) {
                 matchedUser = await User.findOne({ rollNo: buildRollNoRegex(normalizedRollNo) })
-                  .select('_id +password role isActive name rollNo sessionVersion').lean().exec();
+                  .select(projection).lean().exec();
               }
               return matchedUser;
             }),
           ]);
 
-          if (!user) {
-            await denyLogin();
+          if (code && portal.authenticatorEnabled === false) {
+            await refundCodeAttempt();
+            throw new Error('Authenticator sign-in is turned off. Use your password.');
           }
 
+          if (!user) return denyLogin();
+
           if (portal.paused && user.role !== 'admin') {
+            await refundCodeAttempt();
             throw new Error(portal.reason);
           }
 
@@ -137,23 +160,38 @@ const handler = NextAuth({
 
           const verifiedPasswordHash = user.password;
           const verifiedSessionVersion = Number(user.sessionVersion || 0);
-          const passwordCheck = await measureLoginPhase(phases, 'passwordVerification', () =>
+          const passwordCheck = code ? null : await measureLoginPhase(phases, 'passwordVerification', () =>
             verifyPassword(password, verifiedPasswordHash)
           );
+          if (passwordCheck && !passwordCheck.matches) return denyLogin();
 
-          if (!passwordCheck.matches) {
-            await denyLogin();
+          let codeStep: number | null = null;
+          if (code) {
+            const encryptedSecret = user.authenticatorSecret;
+            if (user.role !== 'student' || !user.authenticatorEnrolledAt || !encryptedSecret) {
+              return denyLogin();
+            }
+            try {
+              codeStep = await measureLoginPhase(phases, 'authenticatorVerification', async () =>
+                matchAuthenticatorStep(decryptAuthenticatorSecret(encryptedSecret, String(user._id)), code)
+              );
+            } catch {
+              await refundCodeAttempt();
+              throw new Error('Authenticator sign-in is temporarily unavailable. Use your password.');
+            }
+            if (codeStep === null) return denyLogin();
           }
 
           const vivaAccessRestricted = await measureLoginPhase(phases, 'restriction', () =>
             isVivaSessionAccessRestricted(user._id.toString())
           );
           if (vivaAccessRestricted) {
+            await refundCodeAttempt();
             throw new Error(VIVA_ACTIVE_SESSION_ACCESS_ERROR);
           }
 
           await measureLoginPhase(phases, 'successfulLoginWrites', async () => {
-            if (passwordCheck.needsRehash) {
+            if (passwordCheck?.needsRehash) {
               const rehashedPassword = await hashPassword(password, { enforceLengthPolicy: false });
               await User.updateOne(
                 {
@@ -166,6 +204,36 @@ const handler = NextAuth({
             }
 
             const currentMonth = new Date().toISOString().slice(0, 7);
+            const updateLoginCounters = (step: number | null) => User.updateOne(
+              step === null ? { _id: user._id } : {
+                _id: user._id,
+                role: 'student',
+                isActive: true,
+                sessionVersion: user.sessionVersion ?? null,
+                authenticatorSecret: user.authenticatorSecret,
+                authenticatorLastStep: { $lt: step },
+              },
+              [{
+                $set: {
+                  monthlyLoginCount: {
+                    $cond: [
+                      { $eq: ['$lastLoginMonth', currentMonth] },
+                      { $add: [{ $ifNull: ['$monthlyLoginCount', 0] }, 1] },
+                      1,
+                    ],
+                  },
+                  lastLoginMonth: currentMonth,
+                  lastLoginAt: '$$NOW',
+                  ...(step === null ? {} : { authenticatorLastStep: step }),
+                },
+              }],
+              { updatePipeline: true }
+            );
+
+            if (codeStep !== null && (await updateLoginCounters(codeStep)).matchedCount !== 1) {
+              return denyLogin();
+            }
+
             const activityWrite = isPortalActivityActorRole(user.role)
               ? recordPortalActivity({
                 action: 'login',
@@ -176,25 +244,12 @@ const handler = NextAuth({
               })
               : Promise.resolve();
 
-            await Promise.all([
+            await Promise.all(codeAttempt ? [
+              refundCodeAttempt(),
+              activityWrite,
+            ] : [
               clearRateLimit(loginRateLimitIdentifier, rateLimitStatus.account),
-              User.updateOne(
-                { _id: user._id },
-                [{
-                  $set: {
-                    monthlyLoginCount: {
-                      $cond: [
-                        { $eq: ['$lastLoginMonth', currentMonth] },
-                        { $add: [{ $ifNull: ['$monthlyLoginCount', 0] }, 1] },
-                        1,
-                      ],
-                    },
-                    lastLoginMonth: currentMonth,
-                    lastLoginAt: '$$NOW',
-                  },
-                }],
-                { updatePipeline: true }
-              ),
+              updateLoginCounters(null),
               activityWrite,
             ]);
           });

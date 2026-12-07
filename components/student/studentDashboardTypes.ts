@@ -126,6 +126,7 @@ export type AcademicForm = {
 
 export type StudentDashboardProps = {
   isDarkMode?: boolean;
+  authenticatorEnabled?: boolean;
   onToggleTheme?: () => void;
   session: Session;
   showDialog: ShowDialog;

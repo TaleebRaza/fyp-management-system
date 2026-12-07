@@ -9,6 +9,8 @@ import { AnimatePresence } from 'framer-motion';
 
 import SessionIntro from '../components/ui/SessionIntro';
 import LoginView from '../components/auth/LoginView';
+import { StudentAuthenticatorGate } from '../components/auth/AuthenticatorSetup';
+import type { PortalStatus } from '../lib/portalPause';
 import RegisterView, {
   type RegistrationSupervisor,
 } from '../components/auth/RegisterView';
@@ -35,7 +37,6 @@ const AdminDashboard = dynamic(() => import('../components/dashboards/AdminDashb
 // Fixed compatibility adapter for the existing dashboard/auth theme props.
 // This is not a theme engine.
 type IntroState = 'checking' | 'showing' | 'complete';
-type PortalStatus = { paused: boolean; reason: string };
 
 const INTRO_SESSION_KEY = 'fyp_intro_seen';
 const INTRO_SAFETY_TIMEOUT_MS = 7000;
@@ -223,7 +224,15 @@ export default function App() {
           onRegistrationPolicyChange={setRegistrationPolicy}
           portalPaused={portalStatus?.paused}
           portalPauseReason={portalStatus?.reason}
-          onPortalPauseChange={(paused, reason) => setPortalStatus({ paused, reason })}
+          onPortalPauseChange={(paused, reason) => setPortalStatus((current) => ({
+            authenticatorEnabled: current?.authenticatorEnabled ?? true,
+            paused,
+            reason,
+          }))}
+          authenticatorEnabled={portalStatus?.authenticatorEnabled}
+          onAuthenticatorChange={(authenticatorEnabled) => setPortalStatus((current) =>
+            current && { ...current, authenticatorEnabled }
+          )}
         />
       );
   }
@@ -253,12 +262,15 @@ export default function App() {
 
   if (role === 'student') {
     return (
-      <StudentDashboard
-        isDarkMode={isDarkMode}
-        onToggleTheme={() => setIsDarkMode((current) => !current)}
-        session={session}
-        showDialog={showDialog}
-      />
+      <StudentAuthenticatorGate key={`${session.user.id}:${portalStatus?.authenticatorEnabled !== false}`}>
+        <StudentDashboard
+          isDarkMode={isDarkMode}
+          onToggleTheme={() => setIsDarkMode((current) => !current)}
+          session={session}
+          showDialog={showDialog}
+          authenticatorEnabled={portalStatus?.authenticatorEnabled}
+        />
+      </StudentAuthenticatorGate>
     );
   }
 
@@ -304,6 +316,7 @@ export default function App() {
         showDialog={showDialog}
         portalPaused={portalStatus?.paused}
         portalPauseReason={portalStatus?.reason}
+        authenticatorEnabled={portalStatus?.authenticatorEnabled}
       />
     );
   }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus]);

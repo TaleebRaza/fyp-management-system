@@ -34,6 +34,7 @@ test('locked logins never read credentials, verify passwords or run the legacy s
     } },
     '../../../../lib/rollNo': { normalizeRollNo: (value) => value.trim().toUpperCase(), buildRollNoRegex: () => /legacy/ },
     '../../../../lib/security/password': { verifyPassword: async () => { verifications++; return { matches: false }; } },
+    '../../../../lib/auth/authenticator': {},
     '../../../../lib/rateLimit': {
       hashRateLimitIdentifier: (value) => value,
       getTrustedClientIp: () => '127.0.0.1',
@@ -47,8 +48,10 @@ test('locked logins never read credentials, verify passwords or run the legacy s
     exports: {}, performance, process, console, Headers,
     require: (name) => { assert.ok(name in modules, `Unexpected import ${name}`); return modules[name]; },
   });
-  const pending = options.providers[0].authorize({ rollNo: 'TEST', password: 'test-password' }, { headers: {} });
-  const rejected = assert.rejects(pending, /LOGIN_RATE_LIMITED:\d+/);
+  const rejected = Promise.all([
+    assert.rejects(options.providers[0].authorize({ rollNo: 'TEST', password: 'test-password' }, { headers: {} }), /LOGIN_RATE_LIMITED:\d+/),
+    assert.rejects(options.providers[0].authorize({ rollNo: 'TEST', code: '123456' }, { headers: {} }), /LOGIN_RATE_LIMITED:\d+/),
+  ]);
   await new Promise(setImmediate);
   const lookupsWhileLimitPending = lookups;
   assert.equal(verifications, 0);
