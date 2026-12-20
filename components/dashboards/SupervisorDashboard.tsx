@@ -46,6 +46,7 @@ const SupervisorDashboard = ({
   const [activeTab, setActiveTab] = useState<SupervisorTab>('overview');
   const [messageProjectId, setMessageProjectId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [broadcastSent, setBroadcastSent] = useState(false);
   const supervisorName = session?.user?.name || 'Supervisor';
   const supervisorId = String((session.user as { id?: string }).id || '');
 
@@ -188,13 +189,17 @@ const SupervisorDashboard = ({
         {activeTab === 'messages' && <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
             <div><h2 className="text-base font-semibold">Announcements</h2><p className="mt-1 text-sm text-[var(--color-text-muted)]">Send a text or voice update to your assigned students.</p></div>
-            <BroadcastWidget isDarkMode={isDarkMode} theme={theme} />
+            <BroadcastWidget isDarkMode={isDarkMode} theme={theme} onPublished={() => setBroadcastSent(true)} />
           </div>
           <StudentMessagesPanel isDarkMode={isDarkMode} description="Messages sent directly to you by students on your assigned projects." onOpenProject={openMessageProject} />
         </div>}
         {activeTab === 'viva' && <VivaSessionWorkspace />}
       </DashboardShell>
-      <SupervisorJoinNotifications notifications={notifications} />
+      <SupervisorJoinNotifications
+        notifications={notifications}
+        notice={broadcastSent ? { title: 'Broadcast sent', message: 'Your broadcast was sent successfully.' } : null}
+        onDismissNotice={() => setBroadcastSent(false)}
+      />
 
       <SupervisorProjectDialog
         key={`${actions.selectedProject?._id || 'closed'}-${actions.progressionRequestId}`}

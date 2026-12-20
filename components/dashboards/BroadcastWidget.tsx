@@ -13,6 +13,7 @@ import type { BroadcastMode, BroadcastTheme } from '../broadcast';
 
 type BroadcastWidgetProps = {
   isDarkMode: boolean;
+  onPublished?: () => void;
   theme?: BroadcastTheme;
 };
 
@@ -20,6 +21,7 @@ const subscribeToClient = () => () => {};
 
 export default function BroadcastWidget({
   isDarkMode,
+  onPublished,
   theme,
 }: BroadcastWidgetProps) {
   const mounted = useSyncExternalStore(subscribeToClient, () => true, () => false);
@@ -52,7 +54,8 @@ export default function BroadcastWidget({
     setIsOpen(false);
     setTextContent('');
     clearAudio();
-  }, [clearAudio, stopRecording]);
+    onPublished?.();
+  }, [clearAudio, onPublished, stopRecording]);
 
   const { clearActive, isSubmitting, publish, success } = useBroadcastSubmit({
     audioBlob,
