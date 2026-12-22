@@ -18,6 +18,8 @@ test('admin Viva UI exposes program requirements and accessible panel swapping',
   assert.match(schedule, /<Select\s+aria-label=\{`Swap panel for /);
   assert.match(schedule, /<optgroup key=\{panelId\} label=\{\x60Panel /);
   assert.match(schedule, /<option key=\{target\.id\} value=\{target\.id\}>\s*\{formatLocalTime\(target\.scheduledAt\)\}\s*<\/option>/);
+  assert.match(schedule, /startAgendaDrag\(event, target/);
+  assert.match(schedule, /data-next=\{panel.id\}/);
   assert.doesNotMatch(schedule, /draggable=|Swap here/);
 });
 

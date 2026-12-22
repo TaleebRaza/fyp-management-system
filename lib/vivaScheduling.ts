@@ -2086,62 +2086,66 @@ export async function rescheduleVivaSession(
   actor: VivaScheduleActor
 ): Promise<VivaScheduleSaveResult> {
   try {
-    return await withVivaTransaction(async (session) => {
-      const existing = await VivaSession.findById(sessionId)
-        .select('_id roundId startedAt completedAt cancelledAt version')
-        .session(session)
-        .lean<VivaSessionRecord | null>();
-      if (!existing) {
-        return { success: false, reason: 'not-found', error: 'This Viva session no longer exists.' };
-      }
-      if (String(existing.roundId) !== input.roundId) {
-        return { success: false, reason: 'invalid', error: 'A Viva session cannot be moved to a different round.' };
-      }
-      if (isTerminal(existing)) {
-        return { success: false, reason: 'not-reschedulable', error: 'Only unstarted Viva sessions can be rescheduled.' };
-      }
-      if (asVersion(existing.version) !== version) {
-        return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
-      }
-
-      const validation = await validateSchedule(input, session, sessionId);
-      if (!validation.success) return { success: false, reason: 'invalid', error: validation.error };
-      if (!await reserveScheduleChange(validation.context.round, session)) {
-        return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
-      }
-
-      const write = await VivaSession.updateOne(
-        { _id: sessionId, version, startedAt: null, completedAt: null, cancelledAt: null },
-        {
-          $set: {
-            panelId: input.panelId,
-            projectId: input.projectId,
-            scheduledAt: input.scheduledAt,
-            vivaEndsAt: validation.context.vivaEndsAt,
-            locationLabel: input.locationLabel,
-          },
-          $inc: { version: 1 },
-        },
-        { session }
-      );
-      if (write.modifiedCount !== 1) {
-        return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
-      }
-
-      const updated = await VivaSession.findById(sessionId)
-        .select('_id roundId panelId projectId scheduledAt vivaEndsAt locationLabel version')
-        .session(session)
-        .lean<VivaSessionRecord | null>();
-      const schedule = updated ? toScheduleDto(updated) : null;
-      if (!schedule) throw new Error('Rescheduled Viva session could not be serialized.');
-
-      await writeScheduleAudit(input.roundId, sessionId, actor, session);
-      return { success: true, schedule };
-    });
+    return await withVivaTransaction((session) => moveVivaSession(sessionId, version, input, actor, session));
   } catch (error) {
     if (isDuplicateKeyError(error)) {
       return { success: false, reason: 'concurrent-change', error: 'This team was scheduled by another administrator. Reload and try again.' };
     }
     throw error;
   }
+}
+
+export async function moveVivaSession(
+  sessionId: string, version: number, input: VivaScheduleInput, actor: VivaScheduleActor, session: ClientSession
+): Promise<VivaScheduleSaveResult> {
+  const existing = await VivaSession.findById(sessionId)
+    .select('_id roundId projectId startedAt completedAt cancelledAt version')
+    .session(session)
+    .lean<VivaSessionRecord | null>();
+  if (!existing) {
+    return { success: false, reason: 'not-found', error: 'This Viva session no longer exists.' };
+  }
+  if (String(existing.roundId) !== input.roundId || String(existing.projectId) !== input.projectId) {
+    return { success: false, reason: 'invalid', error: 'A Viva session cannot be moved to a different round or project.' };
+  }
+  if (isTerminal(existing)) {
+    return { success: false, reason: 'not-reschedulable', error: 'Only unstarted Viva sessions can be rescheduled.' };
+  }
+  if (asVersion(existing.version) !== version) {
+    return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
+  }
+
+  const validation = await validateSchedule(input, session, sessionId);
+  if (!validation.success) return { success: false, reason: 'invalid', error: validation.error };
+  if (!await reserveScheduleChange(validation.context.round, session)) {
+    return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
+  }
+
+  const write = await VivaSession.updateOne(
+    { _id: sessionId, version, startedAt: null, completedAt: null, cancelledAt: null },
+    {
+      $set: {
+        panelId: input.panelId,
+        projectId: input.projectId,
+        scheduledAt: input.scheduledAt,
+        vivaEndsAt: validation.context.vivaEndsAt,
+        locationLabel: input.locationLabel,
+      },
+      $inc: { version: 1 },
+    },
+    { session }
+  );
+  if (write.modifiedCount !== 1) {
+    return { success: false, reason: 'concurrent-change', error: 'Another administrator changed this schedule. Reload before saving.' };
+  }
+
+  const updated = await VivaSession.findById(sessionId)
+    .select('_id roundId panelId projectId scheduledAt vivaEndsAt locationLabel version')
+    .session(session)
+    .lean<VivaSessionRecord | null>();
+  const schedule = updated ? toScheduleDto(updated) : null;
+  if (!schedule) throw new Error('Rescheduled Viva session could not be serialized.');
+
+  await writeScheduleAudit(input.roundId, sessionId, actor, session);
+  return { success: true, schedule };
 }

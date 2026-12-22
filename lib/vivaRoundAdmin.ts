@@ -19,6 +19,7 @@ import {
   getVivaSchedules,
   saveAutomaticVivaSchedule,
   saveVivaSession,
+  moveVivaSession,
   VivaAutomaticScheduleAbort,
   type VivaAutomaticScheduleSaveInput,
   type VivaScheduleDto,
@@ -206,7 +207,8 @@ function snapshotPerson(person: UserRecord) {
 async function snapshotConfirmedSessions(
   round: VivaRoundRecord,
   sessions: ScheduledSessionRecord[],
-  databaseSession: ClientSession
+  databaseSession: ClientSession,
+  panelOnly = false
 ): Promise<boolean> {
   if (sessions.length === 0) return true;
 
@@ -253,7 +255,7 @@ async function snapshotConfirmedSessions(
         filter: { _id: vivaSession._id, roundId: round._id, startedAt: null, cancelledAt: null },
         update: {
           $set: {
-            roundSnapshot: {
+            ...(!panelOnly && { roundSnapshot: {
               name: typeof round.name === 'string' ? round.name : '',
               targetPanelSize: Number(round.targetPanelSize),
               minimumPanelSize: Number(round.minimumPanelSize),
@@ -270,6 +272,7 @@ async function snapshotConfirmedSessions(
               members: members.map((person) => snapshotPerson(person!)),
               ...(supervisor ? { supervisor: snapshotPerson(supervisor) } : {}),
             },
+            }),
             panelSnapshot: {
               panelId: String(panel._id),
               panelAdmin: snapshotPerson(panelAdmin),
@@ -650,7 +653,8 @@ export async function confirmVivaRound(
 
 export async function appendVivaSession(
   input: VivaScheduleInput,
-  actor: VivaRoundActor
+  actor: VivaRoundActor,
+  move?: { id: string; version: number }
 ): Promise<
   | { success: true; round: VivaRoundDto; schedule: VivaScheduleDto }
   | { success: false; reason: 'invalid' | 'not-found' | 'concurrent-change' | 'not-reschedulable'; error: string }
@@ -677,15 +681,16 @@ export async function appendVivaSession(
         return { success: false, reason: 'concurrent-change', error: 'The next slot changed. Refresh the schedule and choose the panel again.' };
       }
 
-      const result = await saveVivaSession(input, actor, session, {
+      const result = move ? await moveVivaSession(move.id, move.version, input, actor, session) : await saveVivaSession(input, actor, session, {
         ...round, projectIds: [...asStringList(round.projectIds), input.projectId],
       });
       if (!result.success) return result;
       if (round.confirmedAt && !await snapshotConfirmedSessions(round, [{
         _id: result.schedule.id, panelId: input.panelId, projectId: input.projectId,
-      }], session)) {
+      }], session, Boolean(move))) {
         throw new VivaAutomaticScheduleAbort('invalid', 'The selected team or panel has incomplete Viva details.');
       }
+      if (move) return { ...result, round: serializeVivaRound(round) };
       const updatedRound = await VivaRound.findByIdAndUpdate(input.roundId, {
         $addToSet: { projectIds: input.projectId },
         $pull: { heldProjectIds: input.projectId },

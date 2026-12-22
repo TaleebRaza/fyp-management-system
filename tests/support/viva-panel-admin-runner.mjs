@@ -12,6 +12,7 @@ const [
   { default: VivaSession },
   { default: VivaAuditEvent },
   {
+    appendVivaSession,
     getVivaRoundAdminData,
     updateVivaRound,
   },
@@ -20,6 +21,7 @@ const [
     parseVivaPanelSaveInput,
     previewRandomVivaPanels,
     saveVivaPanels,
+    updateVivaAgenda,
   },
 ] = await Promise.all([
   importTypeScriptModuleWithDependencies('models/User.ts'),
@@ -291,6 +293,39 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
     assert.equal(incompatibleRoundUpdate.success, false);
     assert.equal(incompatibleRoundUpdate.reason, 'selection-unavailable');
 
+    const roundId = String(round._id);
+    const room = { action: 'add-room', roundId, panelRevision: 3, locationLabel: 'Lab B' };
+    assert.equal((await updateVivaAgenda(room, actor)).locationLabel, 'Lab B');
+    assert.match((await updateVivaAgenda(room, actor)).error, /changed/);
+    const original = await VivaSession.findOne({ roundId }).lean();
+    const moved = await updateVivaAgenda({
+      ...room, action: 'move-panel', panelRevision: 4, panelId: String(original.panelId), previousRoom: '',
+    }, actor);
+    assert.equal(moved.panel.locationLabel, 'Lab B');
+    const saved = await VivaSession.findById(original._id).lean();
+    assert.equal(saved.locationLabel, 'Lab B');
+    assert.equal(saved.version, original.version + 1);
+    assert.equal(+saved.scheduledAt, +original.scheduledAt);
+    const examinerIds = largeSupervisors.slice(0, 2).map(person => String(person._id));
+    const extra = { ...room, action: 'add-panel', panelRevision: 5, examinerIds, panelAdminId: examinerIds[0] };
+    const added = await updateVivaAgenda(extra, actor);
+    assert.deepEqual(added.panel.examinerIds, examinerIds);
+    assert.match((await updateVivaAgenda({ ...extra, panelRevision: 6 }, actor)).error, /already/);
+    const scheduledAt = new Date('2040-04-12T09:00:00Z');
+    await VivaRound.updateOne({ _id: roundId }, { $set: { confirmedAt: new Date(), scheduleWindow: {
+      startsAt: scheduledAt, endsAt: new Date('2040-04-12T11:00:00Z'),
+    } } });
+    const move = { roundId, projectId: String(project._id), panelId: added.panel.id, scheduledAt, locationLabel: 'Lab B' };
+    const source = { id: String(saved._id), version: saved.version };
+    assert.equal((await appendVivaSession(move, actor, { ...source, version: 0 })).success, false);
+    const result = await appendVivaSession(move, actor, source);
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.schedule.id, source.id);
+    assert.equal((await VivaSession.findById(saved._id).lean()).panelSnapshot.panelId, added.panel.id);
+    assert.equal(await VivaSession.countDocuments({ roundId }), 1);
+    await VivaSession.updateOne({ _id: saved._id }, { $set: { startedAt: scheduledAt } });
+    assert.match((await updateVivaAgenda({ ...room, panelRevision: 6, locationLabel: 'Lab C' }, actor)).error, /locked/);
+
     await VivaRound.updateOne({ _id: round._id }, { $set: { frozenAt: new Date() } });
     const frozenResult = await saveVivaPanels(saveInput(String(round._id), 3, [{
       examinerIds: [String(supervisorOne._id), String(supervisorTwo._id)],
@@ -298,13 +333,13 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
     }]), actor);
     assert.equal(frozenResult.success, false);
     assert.equal(frozenResult.reason, 'frozen');
-    assert.equal(await VivaPanel.countDocuments({ roundId: round._id }), 2);
+    assert.equal(await VivaPanel.countDocuments({ roundId: round._id }), 3);
 
     console.log(JSON.stringify({
       database: testDatabase.pathname.slice(1),
       seededUsers: 506,
       seededTeams: 1,
-      verified: ['panel-admin', 'below-minimum-panel', 'active-teacher', 'random-allocation', 'random-panel-admin', 'remainder-panel', 'preview-without-write', 'large-allocation', 'atomic-save', 'concurrent-save', 'scheduled-membership-lock', 'round-update-protection', 'frozen-membership'],
+      verified: ['room-change', 'panel-addition', 'confirmed-move', 'stale-version', 'started-lock', 'panel-admin', 'below-minimum-panel', 'active-teacher', 'random-allocation', 'random-panel-admin', 'remainder-panel', 'preview-without-write', 'large-allocation', 'atomic-save', 'concurrent-save', 'scheduled-membership-lock', 'round-update-protection', 'frozen-membership'],
     }));
   } finally {
     if (mongoose.connection.readyState !== 0) {

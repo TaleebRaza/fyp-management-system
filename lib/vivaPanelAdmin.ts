@@ -409,3 +409,58 @@ export async function saveVivaPanels(
     };
   });
 }
+
+export async function updateVivaAgenda(value: Record<string, unknown>, actor: VivaPanelActor) {
+  const parsed = parseVivaPanelAllocationInput(value);
+  const label = typeof value.locationLabel === 'string' ? value.locationLabel.trim() : '';
+  const panel = parsePanel(value);
+  const panelId = asObjectId(value.panelId);
+  if (!parsed.success || !label || label.length > 160 || /[\r\n]/.test(label)
+    || (value.action === 'add-panel' && !panel)
+    || (value.action === 'move-panel' && !panelId)) {
+    return { error: 'Choose a valid room, panel and panel admin.' };
+  }
+  const { roundId, panelRevision: revision } = parsed.input;
+  return withVivaTransaction(async (session) => {
+    const round = await VivaRound.findById(roundId).session(session)
+      .lean<VivaRoundRecord & { minimumPanelSize: number; scheduleRooms?: string[] }>();
+    if (!round || panelRevision(round.panelRevision) !== revision) {
+      return { error: 'The round changed. Reload before editing the agenda.' };
+    }
+    if (round.frozenAt || await VivaSession.exists({ roundId, startedAt: { $type: 'date' } }).session(session)) {
+      return { error: 'Rooms and panels are locked after the first session starts.' };
+    }
+    const existing = round.scheduleRooms?.find(room => room.toLowerCase() === label.toLowerCase());
+    if (!existing && (round.scheduleRooms?.length ?? 0) >= 32) return { error: 'A schedule supports at most 32 rooms.' };
+    const locationLabel = existing || label;
+    let saved;
+    if (value.action === 'add-panel' && panel) {
+      const { examinerIds } = panel;
+      if (examinerIds.length < round.minimumPanelSize) return { error: 'Select more teachers for this panel.' };
+      const error = await validatePanelsForSave({ ...parsed.input, panels: [panel] }, { ...round, examinerIds }, session);
+      if (error) return { error };
+      if (await VivaPanel.exists({ roundId, examinerIds: { $in: examinerIds } }).session(session)) {
+        return { error: 'A teacher already belongs to a panel in this round.' };
+      }
+      saved = await new VivaPanel({ ...panel, roundId, locationLabel }).save({ session });
+    } else if (value.action === 'move-panel') {
+      saved = await VivaPanel.findOneAndUpdate({ _id: panelId, roundId, locationLabel: String(value.previousRoom ?? '') },
+        { $set: { locationLabel } }, { session, returnDocument: 'after' });
+      if (!saved) return { error: 'The panel changed. Reload the agenda.' };
+      await VivaSession.updateMany({ roundId, panelId, cancelledAt: null, startedAt: null, completedAt: null },
+        { $set: { locationLabel }, $inc: { version: 1 } }, { session });
+    } else if (value.action !== 'add-room' || existing) {
+      return { error: 'Choose a new room name.' };
+    }
+    await VivaRound.updateOne({ _id: roundId }, {
+      $inc: { panelRevision: 1, scheduleRevision: 1 },
+      $addToSet: { scheduleRooms: locationLabel,
+        ...(value.action === 'add-panel' && panel ? { examinerIds: { $each: panel.examinerIds } } : {}) },
+    }, { session });
+    await recordVivaAuditEvent({
+      roundId, event: value.action === 'add-room' ? 'round-updated' : value.action === 'add-panel' ? 'panel-created' : 'panel-updated',
+      actorId: actor.id, actorRole: 'admin', actorName: actor.name, actorRollNo: actor.rollNo,
+    }, session);
+    return { locationLabel, panel: saved ? serializeVivaPanel(saved.toObject()) : null };
+  });
+}

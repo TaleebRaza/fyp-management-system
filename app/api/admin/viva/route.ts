@@ -17,6 +17,7 @@ import {
   parseVivaPanelSaveInput,
   previewRandomVivaPanels,
   saveVivaPanels,
+  updateVivaAgenda,
 } from '../../../../lib/vivaPanelAdmin';
 import {
   applyAutomaticVivaSchedule,
@@ -243,12 +244,27 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  if (isRecord(body) && ['add-panel', 'move-panel', 'add-room'].includes(String(body.action))) {
+    try {
+      const result = await updateVivaAgenda(body, adminActor(currentUser));
+      return NextResponse.json(result, { status: 'error' in result ? 400 : 200 });
+    } catch (error) {
+      console.error('Admin Viva agenda error:', error);
+      return NextResponse.json({ error: 'Unable to update the room agenda.' }, { status: 500 });
+    }
+  }
+
   if (isRecord(body) && body.action === 'append-session') {
     const parsed = parseVivaScheduleInput(body);
     if (!parsed.success) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
     try {
-      const result = await appendVivaSession(parsed.input, adminActor(currentUser));
+      const move = body.move;
+      if (move !== undefined && (!isRecord(move) || typeof move.id !== 'string' || !mongoose.isObjectIdOrHexString(move.id)
+        || typeof move.version !== 'number' || !Number.isSafeInteger(move.version) || move.version < 0)) {
+        return NextResponse.json({ error: 'Invalid session move.' }, { status: 400 });
+      }
+      const result = await appendVivaSession(parsed.input, adminActor(currentUser), move as { id: string; version: number } | undefined);
       if (!result.success) {
         const status = result.reason === 'not-found' ? 404 : result.reason === 'concurrent-change' ? 409 : 400;
         return NextResponse.json({ error: result.error }, { status });

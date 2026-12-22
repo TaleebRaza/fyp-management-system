@@ -690,6 +690,19 @@ export default function AdminVivaSection() {
           examiners={examiners}
           schedules={schedules}
           isRoundSaving={isSaving}
+          onAgendaChange={(locationLabel, value) => {
+            const panel = readPanel(value);
+            const scheduleRooms = [...new Set([...(selectedRound.scheduleRooms ?? []), locationLabel])];
+            const examinerIds = [...new Set([...selectedRound.examinerIds, ...(panel?.examinerIds ?? [])])];
+            const updated = { ...selectedRound, scheduleRooms, examinerIds, panelRevision: selectedRound.panelRevision + 1 };
+            setRounds(current => current.map(round => round.id === updated.id ? updated : round));
+            setDraft(toDraft(updated));
+            if (!panel) return;
+            setPanels(current => current.some(item => item.id === panel.id)
+              ? current.map(item => item.id === panel.id ? panel : item) : [...current, panel]);
+            setSchedules(current => current.map(item => item.panelId === panel.id && item.phase === 'scheduled'
+              ? { ...item, locationLabel, version: item.version + 1 } : item));
+          }}
           onSaved={(savedSchedules, panelRooms, settings) => {
             if (settings) {
               setRounds((current) => current.map((round) => round.id === selectedRound.id ? { ...round, ...settings } : round));
