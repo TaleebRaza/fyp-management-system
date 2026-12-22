@@ -218,7 +218,7 @@ export async function PATCH(req: NextRequest) {
         const status = result.reason === 'not-found' ? 404 : result.reason === 'concurrent-change' ? 409 : 400;
         return NextResponse.json({ error: result.error }, { status });
       }
-      return NextResponse.json({ schedule: result.schedule });
+      return NextResponse.json({ schedule: result.schedule, schedules: result.schedules });
     } catch (error) {
       console.error('Admin Viva session cancellation error:', error);
       return NextResponse.json({ error: 'Failed to cancel the Viva session.' }, { status: 500 });
@@ -269,7 +269,7 @@ export async function PATCH(req: NextRequest) {
         const status = result.reason === 'not-found' ? 404 : result.reason === 'concurrent-change' ? 409 : 400;
         return NextResponse.json({ error: result.error }, { status });
       }
-      return NextResponse.json({ round: result.round, schedule: result.schedule }, { status: 201 });
+      return NextResponse.json({ round: result.round, schedule: result.schedule, schedules: result.schedules }, { status: 201 });
     } catch (error) {
       console.error('Admin Viva session append error:', error);
       return NextResponse.json({ error: 'Failed to add the Viva session.' }, { status: 500 });

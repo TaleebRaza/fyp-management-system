@@ -82,6 +82,14 @@ function readSchedule(value: unknown): VivaScheduleDto | null {
   };
 }
 
+function readChangedSchedules(body: unknown): VivaScheduleDto[] {
+  const changes = isRecord(body) && Array.isArray(body.schedules) ? body.schedules.map(readSchedule) : [];
+  if (!changes.length || !changes.every((item): item is VivaScheduleDto => Boolean(item))) {
+    throw new Error('Invalid Viva schedule update. Reload the agenda.');
+  }
+  return changes;
+}
+
 function readPreview(value: unknown): VivaAutomaticSchedulePreview | null {
   if (
     !isRecord(value)
@@ -455,10 +463,8 @@ export default function VivaScheduleManagement({
       const body: unknown = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(readError(body, 'Unable to cancel the Viva session.'));
 
-      const cancelled = isRecord(body) ? readSchedule(body.schedule) : null;
-      if (!cancelled) throw new Error('Viva cancellation response was invalid.');
-
-      onSaved([cancelled]);
+      onSaved(readChangedSchedules(body));
+      setAppendTime(Date.now());
       setMessage('Session cancelled.');
       setCancellingId(null);
       setCancellationReason('');
@@ -503,12 +509,8 @@ export default function VivaScheduleManagement({
       });
       const body: unknown = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(readError(body, 'Unable to swap the Viva panels.'));
-      const swapped = isRecord(body) && Array.isArray(body.schedules)
-        ? body.schedules.map(readSchedule)
-        : [];
-      if (swapped.length !== 2 || !swapped.every((schedule): schedule is VivaScheduleDto => Boolean(schedule))) {
-        throw new Error('Viva panel swap response was invalid.');
-      }
+      const swapped = readChangedSchedules(body);
+      if (swapped.length < 2) throw new Error('Viva panel swap response was invalid.');
       onSaved(swapped);
       setDraft(null);
       setMessage('Viva slots swapped.');
@@ -547,7 +549,7 @@ export default function VivaScheduleManagement({
       const added = isRecord(body) ? readSchedule(body.schedule) : null;
       if (!added || !isRecord(body) || !isRecord(body.round)) throw new Error('Viva session response was invalid.');
 
-      onSaved([added]);
+      onSaved(readChangedSchedules(body));
       onRoundSaved(body.round as VivaRoundDto);
       setAppendProjectId('');
       setAppendPanelId('');

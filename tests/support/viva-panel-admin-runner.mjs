@@ -11,6 +11,7 @@ const [
   { default: VivaPanel },
   { default: VivaSession },
   { default: VivaAuditEvent },
+  { cancelVivaSession, swapVivaSessionPanels },
   {
     appendVivaSession,
     getVivaRoundAdminData,
@@ -30,6 +31,7 @@ const [
   importTypeScriptModuleWithDependencies('models/VivaPanel.ts'),
   importTypeScriptModuleWithDependencies('models/VivaSession.ts'),
   importTypeScriptModuleWithDependencies('models/VivaAuditEvent.ts'),
+  importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaRoundAdmin.ts'),
   importTypeScriptModuleWithDependencies('lib/vivaPanelAdmin.ts'),
 ]);
@@ -239,8 +241,8 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
       roundId: round._id,
       panelId: savedRandomAllocation.panels[0].id,
       projectId: project._id,
-      scheduledAt: new Date('2026-10-10T09:00:00.000Z'),
-      vivaEndsAt: new Date('2026-10-10T09:30:00.000Z'),
+      scheduledAt: new Date('2040-04-12T12:30:00.000Z'),
+      vivaEndsAt: new Date('2040-04-12T12:45:00.000Z'),
       locationLabel: 'Viva Lab',
     });
     const lockedMembership = await saveVivaPanels(saveInput(String(round._id), 3, savedRandomAllocation.panels), actor);
@@ -311,10 +313,22 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
     const added = await updateVivaAgenda(extra, actor);
     assert.deepEqual(added.panel.examinerIds, examinerIds);
     assert.match((await updateVivaAgenda({ ...extra, panelRevision: 6 }, actor)).error, /already/);
-    const scheduledAt = new Date('2040-04-12T09:00:00Z');
-    await VivaRound.updateOne({ _id: roundId }, { $set: { confirmedAt: new Date(), scheduleWindow: {
-      startsAt: scheduledAt, endsAt: new Date('2040-04-12T11:00:00Z'),
-    } } });
+    const scheduledAt = new Date('2040-04-12T12:15:00Z');
+    const peers = await User.create([1, 2, 3].map(n => ({
+      name: `Peer ${n}`, email: `peer${n}@example.test`, rollNo: `F26-011${n}`, password: 'not-a-real-password', role: 'student',
+    })));
+    const projects = await Project.create(peers.map((peer, index) => ({
+      supervisorId: supervisorOne._id, members: [peer._id], inviteCode: `PEER0${index}`, title: `Team ${index}`,
+    })));
+    const [first, later, last] = await VivaSession.create(['12:15', '14:30', '14:45'].map((time, index) => {
+      const start = new Date(`2040-04-12T${time}:00Z`);
+      return { roundId, projectId: projects[index]._id, panelId: original.panelId, locationLabel: 'Lab B',
+        scheduledAt: start, vivaEndsAt: new Date(+start + 15 * 60_000) };
+    }));
+    await VivaRound.updateOne({ _id: roundId }, { $set: { confirmedAt: new Date(), vivaDurationMinutes: 15,
+      projectIds: [project._id, ...projects.map(team => team._id)],
+      scheduleWindow: { startsAt: scheduledAt, endsAt: new Date('2040-04-12T16:00:00Z') },
+    } });
     const move = { roundId, projectId: String(project._id), panelId: added.panel.id, scheduledAt, locationLabel: 'Lab B' };
     const source = { id: String(saved._id), version: saved.version };
     assert.equal((await appendVivaSession(move, actor, { ...source, version: 0 })).success, false);
@@ -322,7 +336,36 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
     assert.equal(result.success, true, result.error);
     assert.equal(result.schedule.id, source.id);
     assert.equal((await VivaSession.findById(saved._id).lean()).panelSnapshot.panelId, added.panel.id);
-    assert.equal(await VivaSession.countDocuments({ roundId }), 1);
+    assert.equal(await VivaSession.countDocuments({ roundId }), 4);
+    assert.equal(result.schedules.length, 3);
+    for (const [entry, time] of [[later, '12:30'], [last, '12:45']]) {
+      const changed = result.schedules.find(item => item.id === String(entry._id));
+      assert.equal(changed.scheduledAt, `2040-04-12T${time}:00.000Z`);
+      assert.equal(Date.parse(changed.vivaEndsAt) - Date.parse(changed.scheduledAt), 15 * 60_000);
+      const persisted = await VivaSession.findById(entry._id).lean();
+      assert.equal(persisted.scheduledAt.toISOString(), changed.scheduledAt);
+      assert.equal(persisted.version, entry.version + 1);
+    }
+    assert.equal((await VivaSession.findById(first._id).lean()).version, first.version);
+    // The last team is booked in another round at the time the cancellation would free.
+    const otherPanel = await VivaPanel.create({ roundId: largeRound._id, locationLabel: 'Elsewhere',
+      examinerIds: largeSupervisors.slice(4, 6).map(person => person._id), panelAdminId: largeSupervisors[4]._id });
+    const blocker = await VivaSession.create({ roundId: largeRound._id, panelId: otherPanel._id,
+      projectId: projects[2]._id, scheduledAt: saved.scheduledAt, vivaEndsAt: saved.vivaEndsAt, locationLabel: 'Elsewhere' });
+    const cancel = await cancelVivaSession({ sessionId: String(later._id), version: later.version + 1,
+      cancellationReason: 'Team unavailable' }, actor);
+    assert.equal(cancel.success, true, cancel.error);
+    assert.equal(cancel.schedules.length, 1);
+    assert.equal((await VivaSession.findById(last._id).lean()).scheduledAt.toISOString(), '2040-04-12T12:45:00.000Z');
+    await cancelVivaSession({ sessionId: String(blocker._id), version: blocker.version,
+      cancellationReason: 'Booking released' }, actor);
+    const swap = await swapVivaSessionPanels({
+      first: { sessionId: String(first._id), version: first.version },
+      second: { sessionId: String(last._id), version: last.version + 1 },
+    }, actor);
+    assert.equal(swap.success, true, swap.error);
+    assert.equal(swap.schedules.find(item => item.id === String(first._id)).scheduledAt, '2040-04-12T12:30:00.000Z');
+    assert.equal(swap.schedules.find(item => item.id === String(last._id)).scheduledAt, '2040-04-12T12:15:00.000Z');
     await VivaSession.updateOne({ _id: saved._id }, { $set: { startedAt: scheduledAt } });
     assert.match((await updateVivaAgenda({ ...room, panelRevision: 6, locationLabel: 'Lab C' }, actor)).error, /locked/);
 
@@ -337,9 +380,9 @@ export async function runVivaPanelAdminIntegration(testDatabaseUri) {
 
     console.log(JSON.stringify({
       database: testDatabase.pathname.slice(1),
-      seededUsers: 506,
-      seededTeams: 1,
-      verified: ['room-change', 'panel-addition', 'confirmed-move', 'stale-version', 'started-lock', 'panel-admin', 'below-minimum-panel', 'active-teacher', 'random-allocation', 'random-panel-admin', 'remainder-panel', 'preview-without-write', 'large-allocation', 'atomic-save', 'concurrent-save', 'scheduled-membership-lock', 'round-update-protection', 'frozen-membership'],
+      seededUsers: 509,
+      seededTeams: 4,
+      verified: ['gap-closure', 'conflict-preserved', 'swap-reflow', 'room-change', 'panel-addition', 'confirmed-move', 'stale-version', 'started-lock', 'panel-admin', 'below-minimum-panel', 'active-teacher', 'random-allocation', 'random-panel-admin', 'remainder-panel', 'preview-without-write', 'large-allocation', 'atomic-save', 'concurrent-save', 'scheduled-membership-lock', 'round-update-protection', 'frozen-membership'],
     }));
   } finally {
     if (mongoose.connection.readyState !== 0) {

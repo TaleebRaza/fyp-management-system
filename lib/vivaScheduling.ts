@@ -59,7 +59,7 @@ export type VivaPanelSwapInput = {
 };
 
 export type VivaPanelSwapResult =
-  | { success: true; schedules: [VivaScheduleDto, VivaScheduleDto] }
+  | { success: true; schedules: VivaScheduleDto[] }
   | {
       success: false;
       reason: 'invalid' | 'not-found' | 'not-swappable' | 'concurrent-change';
@@ -107,7 +107,7 @@ export type VivaAutomaticScheduleSaveInput = {
 };
 
 export type VivaScheduleSaveResult =
-  | { success: true; schedule: VivaScheduleDto }
+  | { success: true; schedule: VivaScheduleDto; schedules?: VivaScheduleDto[] }
   | {
       success: false;
       reason: 'invalid' | 'not-found' | 'not-reschedulable' | 'concurrent-change';
@@ -115,7 +115,7 @@ export type VivaScheduleSaveResult =
     };
 
 export type VivaSessionCancellationResult =
-  | { success: true; schedule: VivaScheduleDto }
+  | { success: true; schedule: VivaScheduleDto; schedules?: VivaScheduleDto[] }
   | {
       success: false;
       reason: 'invalid' | 'not-found' | 'not-cancellable' | 'concurrent-change';
@@ -141,6 +141,7 @@ type VivaRoundRecord = {
   minimumPanelSize?: unknown;
   vivaDurationMinutes?: unknown;
   scheduleRevision?: unknown;
+  scheduleWindow?: VivaAutomaticScheduleSaveInput['scheduleWindow'];
   confirmedAt?: Date | null;
 };
 
@@ -639,7 +640,7 @@ async function readScheduleContext(
   selectedRound?: VivaRoundRecord
 ): Promise<{ success: true; context: ScheduleContext } | { success: false; error: string }> {
   const round = selectedRound ?? await VivaRound.findById(input.roundId)
-    .select('_id projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleRevision')
+    .select('_id projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleRevision scheduleWindow')
     .session(session)
     .lean<VivaRoundRecord | null>();
   const panel = await VivaPanel.findById(input.panelId)
@@ -958,7 +959,8 @@ export async function swapVivaSessionPanels(
       const firstSchedule = firstRecord ? toScheduleDto(firstRecord) : null;
       const secondSchedule = secondRecord ? toScheduleDto(secondRecord) : null;
       if (!firstSchedule || !secondSchedule) throw new Error('Swapped Viva sessions could not be serialized.');
-      return { success: true, schedules: [firstSchedule, secondSchedule] };
+      const schedules = await closeVivaGaps(firstContext.round, [firstSchedule, secondSchedule], actor, session);
+      return { success: true, schedules };
     });
   } catch (error) {
     if (error instanceof VivaPanelSwapAbort) return error.result;
@@ -1442,7 +1444,8 @@ export async function previewAutomaticVivaSchedule(
 async function validateAutomaticScheduleBatch(
   input: VivaAutomaticScheduleSaveInput,
   session: ClientSession,
-  round: VivaRoundRecord
+  round: VivaRoundRecord,
+  movingIds?: string[]
 ): Promise<{ success: true; contexts: ScheduleContext[] } | { success: false; error: string }> {
   if (input.schedules.length === 0) return { success: true, contexts: [] };
 
@@ -1465,18 +1468,22 @@ async function validateAutomaticScheduleBatch(
     schedule.scheduledAt.getTime() + vivaDurationMinutes * 60_000
   ))));
   const sessions = await VivaSession.find({
+    ...(movingIds ? { _id: { $nin: movingIds } } : {}),
     ...(input.replaceRevision === undefined ? {} : { $nor: [replaceableDraftSessions(input.roundId)] }),
     $or: [
       { roundId: input.roundId, projectId: { $in: projectIds }, cancelledAt: null },
       {
         cancelledAt: null,
         completedAt: null,
-        scheduledAt: { $lt: endsAt },
+        $or: [
+          { startedAt: null, scheduledAt: { $lt: endsAt } },
+          { startedAt: { $type: 'date', $lt: endsAt } },
+        ],
         vivaEndsAt: { $gt: startsAt },
       },
     ],
   })
-    .select('_id roundId panelId projectId scheduledAt vivaEndsAt completedAt')
+    .select('_id roundId panelId projectId scheduledAt startedAt vivaEndsAt completedAt')
     .session(session)
     .lean<VivaSessionRecord[]>();
   const existingAttemptProjectIds = new Set(
@@ -1491,7 +1498,7 @@ async function validateAutomaticScheduleBatch(
     !(scheduledSession.completedAt instanceof Date)
     && scheduledSession.scheduledAt instanceof Date
     && scheduledSession.vivaEndsAt instanceof Date
-    && scheduledSession.scheduledAt < endsAt
+    && (scheduledSession.startedAt ?? scheduledSession.scheduledAt) < endsAt
     && scheduledSession.vivaEndsAt > startsAt
   ));
   const resourcePanelIds = [...new Set([
@@ -1569,6 +1576,69 @@ async function validateAutomaticScheduleBatch(
   }
 
   return { success: true, contexts };
+}
+
+// Preserve the first booking unless that slot was just vacated. Never move a session into the past.
+export async function closeVivaGaps(
+  round: VivaRoundRecord, changed: VivaScheduleDto[], actor: VivaScheduleActor, session: ClientSession,
+  vacated?: { panelId: string; scheduledAt: Date }
+): Promise<VivaScheduleDto[]> {
+  const window = round.scheduleWindow;
+  if (!window?.startsAt || !window.endsAt) return changed;
+  const roundId = String(round._id);
+  const panelIds = new Set(changed.map(item => item.panelId));
+  if (vacated) panelIds.add(vacated.panelId);
+  const entries = await VivaSession.find({
+    roundId, panelId: { $in: [...panelIds] }, cancelledAt: null,
+    scheduledAt: { $gte: window.startsAt, $lt: window.endsAt },
+  }).select('roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt locationLabel version')
+    .sort({ scheduledAt: 1, _id: 1 }).session(session).lean<Array<VivaSessionRecord & { scheduledAt: Date }>>();
+  const duration = Number(round.vivaDurationMinutes) * 60_000;
+  const next = new Map<string, number>();
+  const now = Date.now();
+  if (vacated && +vacated.scheduledAt >= Math.max(now, +window.startsAt)) {
+    next.set(vacated.panelId, +vacated.scheduledAt);
+  }
+  const shifts: Array<{ original: VivaScheduleDto; input: VivaScheduleInput }> = [];
+  for (const entry of entries) {
+    const panelId = String(entry.panelId);
+    const start = +entry.scheduledAt;
+    const end = entry.vivaEndsAt?.getTime() ?? start + duration;
+    const cursor = next.get(panelId) ?? start;
+    const original = toScheduleDto(entry);
+    if (!original || isTerminal(entry) || cursor < now || cursor >= start || end - start !== duration) {
+      next.set(panelId, end);
+      continue;
+    }
+    shifts.push({ original, input: { roundId, panelId, projectId: original.projectId,
+      locationLabel: original.locationLabel, scheduledAt: new Date(cursor) } });
+    next.set(panelId, cursor + duration);
+  }
+  if (!shifts.length) return changed;
+  const validation = await validateAutomaticScheduleBatch(
+    { roundId, panelRooms: [], schedules: shifts.map(shift => shift.input) }, session, round,
+    shifts.map(shift => shift.original.id)
+  );
+  // Keep the original reservations if an earlier time conflicts with another Viva.
+  if (!validation.success) return changed;
+  const updated = new Map(changed.map(item => [item.id, item]));
+  const writes = shifts.map(({ original, input }, index) => {
+    const scheduledAt = input.scheduledAt;
+    const { vivaEndsAt } = validation.contexts[index];
+    updated.set(original.id, { ...original, scheduledAt: scheduledAt.toISOString(),
+      vivaEndsAt: vivaEndsAt.toISOString(), version: original.version + 1 });
+    return { updateOne: {
+      filter: { _id: original.id, version: original.version, startedAt: null, completedAt: null, cancelledAt: null },
+      update: { $set: { scheduledAt, vivaEndsAt }, $inc: { version: 1 } },
+    } };
+  });
+  const write = await VivaSession.bulkWrite(writes, { session, ordered: true });
+  if (write.modifiedCount !== shifts.length) throw new Error('A Viva session changed while closing schedule gaps.');
+  await VivaAuditEvent.insertMany(shifts.map(({ original }) => ({
+    roundId, sessionId: original.id, event: 'session-rescheduled', actorRole: 'admin',
+    actorId: actor.id, actorName: actor.name, actorRollNo: actor.rollNo,
+  })), { session, ordered: true });
+  return [...updated.values()];
 }
 
 async function persistAutomaticPanelRooms(
@@ -2010,11 +2080,11 @@ export async function cancelVivaSession(
       };
     }
 
-    await VivaRound.updateOne(
-      { _id: cancelledSession.roundId, confirmedAt: null },
+    const round = await VivaRound.findOneAndUpdate(
+      { _id: cancelledSession.roundId },
       { $inc: { scheduleRevision: 1 } },
       { session }
-    );
+    ).select('projectIds targetPanelSize minimumPanelSize vivaDurationMinutes scheduleWindow').lean<VivaRoundRecord | null>();
     await VivaParticipantLock.deleteMany({ sessionId: input.sessionId }, { session });
 
     await recordVivaAuditEvent(
@@ -2033,7 +2103,10 @@ export async function cancelVivaSession(
 
     const schedule = toScheduleDto(cancelledSession);
     if (!schedule) throw new Error('Cancelled Viva session could not be serialized.');
-    return { success: true, schedule };
+    const schedules = round && !existing.startedAt
+      ? await closeVivaGaps(round, [schedule], actor, session, { panelId: schedule.panelId, scheduledAt: existing.scheduledAt })
+      : [schedule];
+    return { success: true, schedule, schedules };
   });
 }
 
@@ -2099,7 +2172,7 @@ export async function moveVivaSession(
   sessionId: string, version: number, input: VivaScheduleInput, actor: VivaScheduleActor, session: ClientSession
 ): Promise<VivaScheduleSaveResult> {
   const existing = await VivaSession.findById(sessionId)
-    .select('_id roundId projectId startedAt completedAt cancelledAt version')
+    .select('_id roundId projectId panelId scheduledAt startedAt completedAt cancelledAt version')
     .session(session)
     .lean<VivaSessionRecord | null>();
   if (!existing) {
@@ -2147,5 +2220,7 @@ export async function moveVivaSession(
   if (!schedule) throw new Error('Rescheduled Viva session could not be serialized.');
 
   await writeScheduleAudit(input.roundId, sessionId, actor, session);
-  return { success: true, schedule };
+  const schedules = await closeVivaGaps(validation.context.round, [schedule], actor, session,
+    existing.scheduledAt ? { panelId: String(existing.panelId), scheduledAt: existing.scheduledAt } : undefined);
+  return { success: true, schedule: schedules[0], schedules };
 }

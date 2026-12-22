@@ -17,6 +17,7 @@ import { normalizeStorageKey } from './storageValidation';
 import { getVivaPanels, type VivaPanelDto, validateVivaPanelsForRound } from './vivaPanelAdmin';
 import {
   getVivaSchedules,
+  closeVivaGaps,
   saveAutomaticVivaSchedule,
   saveVivaSession,
   moveVivaSession,
@@ -656,7 +657,7 @@ export async function appendVivaSession(
   actor: VivaRoundActor,
   move?: { id: string; version: number }
 ): Promise<
-  | { success: true; round: VivaRoundDto; schedule: VivaScheduleDto }
+  | { success: true; round: VivaRoundDto; schedule: VivaScheduleDto; schedules?: VivaScheduleDto[] }
   | { success: false; reason: 'invalid' | 'not-found' | 'concurrent-change' | 'not-reschedulable'; error: string }
 > {
   try {
@@ -696,7 +697,8 @@ export async function appendVivaSession(
         $pull: { heldProjectIds: input.projectId },
       }, { returnDocument: 'after', session }).lean<VivaRoundRecord | null>();
       if (!updatedRound) throw new Error('The Viva round disappeared while adding its session.');
-      return { ...result, round: serializeVivaRound(updatedRound) };
+      const schedules = await closeVivaGaps(updatedRound, [result.schedule], actor, session);
+      return { ...result, schedule: schedules[0], schedules, round: serializeVivaRound(updatedRound) };
     });
   } catch (error) {
     if (error instanceof VivaAutomaticScheduleAbort) {
