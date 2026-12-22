@@ -7,6 +7,7 @@ export type ReportId =
   | 'projectStatusSummary'
   | 'projectStageSummary'
   | 'pdfReviewSummary'
+  | 'missingProposals'
   | 'finedStudents'
   | 'collectedFineStudents'
   | 'supervisorLoginCounts';

@@ -69,6 +69,11 @@ export const toReportRows = (data: AdminReportsData | null, reportId: ReportId):
         value: Number(item.total || 0),
       }));
 
+    case 'missingProposals':
+      return (data.missingProposals || []).map(({ name, rollNo }) => ({
+        label: name, note: rollNo, value: 1,
+      }));
+
     case 'finedStudents':
       return toFineRows(data.finedStudents);
 

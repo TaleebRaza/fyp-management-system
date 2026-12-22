@@ -19,7 +19,8 @@ export const buildReportHtml = (data: AdminReportsData, report: ReportOption, ro
     ? rows.reduce((sum, row) => sum + row.value, 0)
     : null;
   const totals = data?.totals || {};
-  const chartRows = rows
+  const studentList = report.id === 'missingProposals';
+  const chartRows = studentList ? '' : rows
     .map((row) => {
       const width = Math.max((row.value / maxValue) * 100, row.value > 0 ? 4 : 0);
       return `
@@ -84,11 +85,11 @@ export const buildReportHtml = (data: AdminReportsData, report: ReportOption, ro
     <section class="chart">
       ${rows.length === 0 ? '<p>No data available for this report.</p>' : chartRows}
       <table class="table">
-        <thead><tr>${loginReport ? '<th>Supervisor</th><th>Logins</th>' : '<th>Label</th><th>Value</th><th>Note</th>'}</tr></thead>
+        <thead><tr>${studentList ? '<th>Student name</th><th>Roll no.</th>' : loginReport ? '<th>Supervisor</th><th>Logins</th>' : '<th>Label</th><th>Value</th><th>Note</th>'}</tr></thead>
         <tbody>
           ${rows
             .map(
-              (row) => `<tr><td>${escapeHtml(row.label)}</td><td>${row.value}</td>${loginReport ? '' : `<td>${escapeHtml(row.note || '')}</td>`}</tr>`
+              (row) => `<tr><td>${escapeHtml(row.label)}</td>${studentList ? '' : `<td>${row.value}</td>`}${loginReport ? '' : `<td>${escapeHtml(row.note || '')}</td>`}</tr>`
             )
             .join('')}
         </tbody>

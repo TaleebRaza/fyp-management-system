@@ -89,6 +89,7 @@ export type AdminReportsData = {
   projectStatusSummary?: ReportSourceItem[];
   projectStageSummary?: ReportSourceItem[];
   pdfReviewSummary?: ReportSourceItem[];
+  missingProposals?: Array<{ name: string; rollNo: string }>;
   finedStudents?: ReportSourceItem[];
   collectedFineStudents?: ReportSourceItem[];
   supervisorLoginCounts?: ReportSourceItem[]; 

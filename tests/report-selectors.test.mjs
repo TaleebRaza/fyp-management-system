@@ -75,3 +75,14 @@ test('unknown report identifiers fall back to the PDF review summary', () => {
     { label: 'Waiting', value: 8 },
   ]);
 });
+
+test('missing proposals export one name and roll number per student without chart values', async () => {
+  const { buildCsv } = await importTypeScriptModule('components/admin/reports/reportCsv.ts');
+  const { buildReportHtml } = await importTypeScriptModule('components/admin/reports/reportHtml.ts');
+  const id = 'missingProposals';
+  const rows = toReportRows({ missingProposals: [{ name: 'Ali & Co', rollNo: 'F26-0123' }] }, id);
+  assert.equal(buildCsv(rows, id), '"Student name","Roll no."\n"Ali & Co","F26-0123"');
+  const html = buildReportHtml({}, { id }, rows);
+  assert.match(html, /<tr><td>Ali &amp; Co<\/td><td>F26-0123<\/td><\/tr>/);
+  assert.doesNotMatch(html, /class="bar-row"/);
+});

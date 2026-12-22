@@ -42,6 +42,11 @@ export const REPORT_OPTIONS: ReportOption[] = [
     description: 'Shows uploaded PDFs, projects waiting for review, and approved projects.',
   },
   {
+    id: 'missingProposals',
+    label: 'Students Without a Proposal Submission',
+    description: 'Students on pending proposals with no PDF, title or description. Submissions awaiting review are excluded.',
+  },
+  {
     id: 'finedStudents',
     label: 'Students Fined',
     description: 'Shows students with outstanding monetary fines and the amount still due.',

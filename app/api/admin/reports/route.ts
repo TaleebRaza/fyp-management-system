@@ -49,6 +49,7 @@ type UserReportFacets = {
   studentActivity: CountRow[];
   programs: CountRow[];
   batches: CountRow[];
+  missingProposals?: Array<{ name: string; rollNo: string }>;
   finedStudents: FinedStudentRecord[];
   collectedFineStudents: FinedStudentRecord[];
   outstandingFineSummary: Array<{ total: number; totalFineAmount: number }>;
@@ -102,6 +103,7 @@ export async function GET(req: NextRequest) {
       projectStatusSummary: '',
       projectStageSummary: '',
       pdfReviewSummary: '',
+      missingProposals: 'missingProposals',
       finedStudents: 'finedStudents',
       collectedFineStudents: 'collectedFineStudents',
       supervisorLoginCounts: '',
@@ -293,6 +295,25 @@ export async function GET(req: NextRequest) {
       const facetStage = userPipeline.find((stage) => '$facet' in stage);
       if (facetStage && '$facet' in facetStage) {
         const facets = facetStage.$facet;
+        if (report === 'missingProposals') {
+          const blank = { $in: [null, /^\s*$/] };
+          facets.missingProposals = [
+            { $lookup: {
+              from: 'projects', localField: '_id', foreignField: 'members', as: 'proposal',
+              pipeline: [
+                { $match: {
+                  stage: { $in: ['PROPOSAL', null] }, status: { $in: ['Pending', null] },
+                  pdfUrl: blank, title: blank, description: blank,
+                } },
+                { $project: { _id: 1 } },
+                { $limit: 1 },
+              ],
+            } },
+            { $match: { 'proposal.0': { $exists: true } } },
+            { $project: { _id: 0, name: 1, rollNo: 1 } },
+            { $sort: { rollNo: 1 } },
+          ];
+        }
         for (const key of Object.keys(facets)) {
           if (key !== reportFacets[report] && key !== 'studentTotals' && key !== 'outstandingFineSummary') {
             delete facets[key];
@@ -512,6 +533,7 @@ export async function GET(req: NextRequest) {
       projectStatusSummary: toLabelRows(projectStatus, 'Pending'),
       projectStageSummary: toLabelRows(projectStage, 'PROPOSAL'),
       pdfReviewSummary,
+      missingProposals: userReport?.missingProposals,
       supervisorLoginCounts,
     };
     return NextResponse.json(

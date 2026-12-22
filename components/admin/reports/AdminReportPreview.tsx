@@ -33,6 +33,15 @@ export function AdminReportPreview({
           <BarChart3 className="mx-auto mb-3 text-[var(--color-text-muted)]" size={32} />
           <p className="text-sm font-bold text-[var(--color-text)]">No data available for this report</p>
         </div>
+      ) : selectedReport.id === 'missingProposals' ? (
+        <table className="w-full text-left text-sm">
+          <thead><tr><th>Student name</th><th>Roll no.</th></tr></thead>
+          <tbody>{rows.map(row => (
+            <tr key={row.note} className="border-t border-[var(--color-border)]">
+              <td className="py-2">{row.label}</td><td>{row.note}</td>
+            </tr>
+          ))}</tbody>
+        </table>
       ) : (
         <div className="space-y-3">
           {rows.map((row) => {

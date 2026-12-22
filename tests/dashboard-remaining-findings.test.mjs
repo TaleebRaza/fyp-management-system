@@ -36,6 +36,7 @@ test('scoped reports retain matching rows and summary counts while skipping unre
     studentActivity: [{ _id: 'Active', total: 1 }, { _id: 'Deactivated', total: 1 }],
     programs: [{ _id: 'BSCS', total: 2 }], batches: [{ _id: 'Fall 2026', total: 2 }],
     studentTotals: [{ students: 1, activeStudents: 1, deactivatedStudents: 1, assignedStudents: 2, unassignedStudents: 0 }],
+    missingProposals: [{ name: 'Ali', rollNo: 'F26-0123' }],
     finedStudents: [], collectedFineStudents: [], outstandingFineSummary: [{ total: 0, totalFineAmount: 0 }],
   };
   const route = await loadModule('app/api/admin/reports/route.ts', {
@@ -71,6 +72,12 @@ test('scoped reports retain matching rows and summary counts while skipping unre
       assert.equal(JSON.stringify(pipelines.at(-1)).includes('$canonicalProject'), false);
     }
   }
+  assert.ok(pipelines.every(pipeline => !JSON.stringify(pipeline).includes('missingProposals')));
+  const missing = await (await route.GET(request('?report=missingProposals'))).json();
+  assert.deepEqual(missing.missingProposals, userFacets.missingProposals);
+  const [lookup] = pipelines.at(-1).find(stage => stage.$facet).$facet.missingProposals;
+  assert.equal(lookup.$lookup.foreignField, 'members');
+  assert.deepEqual(lookup.$lookup.pipeline[0].$match.status.$in, ['Pending', null]);
   assert.equal((await route.GET(request('?report=toString'))).status, 400);
   authenticated = false;
   const reads = pipelines.length;
