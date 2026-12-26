@@ -39,15 +39,15 @@ export async function runPortalPauseCacheIntegration(testDatabaseUri) {
       { configKey: 'portal' },
       { $set: { portalPaused: true, portalPauseReason: 'Maintenance', passwordChangesPaused: true } }
     );
-    assert.deepEqual(await getPortalPause(), { paused: false, reason: 'Open', passwordChangesPaused: false });
+    assert.deepEqual(await getPortalPause(), { paused: false, reason: 'Open', passwordChangesPaused: false, studentPasswordlessLoginEnabled: false });
     assert.equal(configReads, 1);
 
     invalidatePortalPauseCache();
-    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', passwordChangesPaused: true });
+    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', passwordChangesPaused: true, studentPasswordlessLoginEnabled: false });
     assert.equal(configReads, 2);
 
     now += 5_001;
-    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', passwordChangesPaused: true });
+    assert.deepEqual(await getPortalPause(), { paused: true, reason: 'Maintenance', passwordChangesPaused: true, studentPasswordlessLoginEnabled: false });
     assert.equal(configReads, 3);
   } finally {
     Date.now = originalNow;

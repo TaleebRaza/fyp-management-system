@@ -7,6 +7,9 @@ export const PORTAL_ACTIVITY_PAGE_SIZE = 15;
 
 export const PORTAL_ACTIVITY_ACTIONS = [
   'login',
+  'student-rollno-login',
+  'admin-student-login-enabled',
+  'admin-student-login-disabled',
   'logout',
   'password-changed',
   'student-registered',

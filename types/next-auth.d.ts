@@ -5,9 +5,13 @@ declare module 'next-auth' {
     role: string;
     rollNo: string;
     sessionVersion: number;
+    authMethod?: 'password' | 'student-rollno';
+    studentLoginVersion?: number;
   }
 
   interface Session {
+    authMethod?: 'password' | 'student-rollno';
+    studentLoginStatus?: 'active' | 'revoked' | 'unavailable';
     user: DefaultSession['user'] & {
       id: string;
       role: string;
@@ -22,5 +26,7 @@ declare module 'next-auth/jwt' {
     role?: string;
     rollNo?: string;
     sessionVersion?: number;
+    authMethod?: 'password' | 'student-rollno';
+    studentLoginVersion?: number;
   }
 }

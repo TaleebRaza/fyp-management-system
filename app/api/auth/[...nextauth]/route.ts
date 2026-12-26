@@ -16,6 +16,7 @@ import {
   recordPortalActivity,
 } from '../../../../lib/portalActivityLog';
 import { getPortalPause } from '../../../../lib/portalPause';
+import { getStudentLoginPolicy, isStudentLoginSessionAllowed } from '../../../../lib/studentLoginPolicy';
 import { PORTAL_TIME_ZONE } from '../../../../config/appSettings';
 import {
   isVivaSessionAccessRestricted,
@@ -24,6 +25,14 @@ import {
 
 const LOGIN_ATTEMPT_LIMIT = 5;
 const LOGIN_IP_ATTEMPT_LIMIT = 25;
+
+async function readStudentLoginPolicy() {
+  try {
+    return await getStudentLoginPolicy();
+  } catch {
+    throw new Error('Student login is temporarily unavailable. Please try again or sign in with your password.');
+  }
+}
 
 function loginCooldownError(resetAt: number) {
   const seconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000));
@@ -61,6 +70,7 @@ const handler = NextAuth({
       credentials: {
         rollNo: { label: "Roll No", type: "text" },
         password: { label: "Password", type: "password" },
+        loginMode: { label: "Login mode", type: "text" },
       },
       async authorize(credentials, request) {
         const startedAt = performance.now();
@@ -70,8 +80,12 @@ const handler = NextAuth({
           const normalizedRollNo = normalizeRollNo(credentials?.rollNo);
           const password = typeof credentials?.password === 'string' ? credentials.password : '';
           const invalidCredential = 'Invalid roll number or password.';
+          const loginMode = credentials?.loginMode || 'password';
+          const studentRollNoLogin = loginMode === 'student-rollno';
 
-          if (!normalizedRollNo || !password) throw new Error(invalidCredential);
+          if (!normalizedRollNo || normalizedRollNo.length > 40
+            || (!studentRollNoLogin && !password)
+            || !['password', 'student-rollno'].includes(loginMode)) throw new Error(invalidCredential);
           const loginRateLimitIdentifier = `login:account:${hashRateLimitIdentifier(normalizedRollNo)}`;
           const clientIp = getTrustedClientIp(new Headers(request.headers as HeadersInit));
           const loginIpRateLimitIdentifier = clientIp
@@ -125,6 +139,7 @@ const handler = NextAuth({
           ]);
 
           if (!user) return denyLogin();
+          if (studentRollNoLogin && (user.role !== 'student' || user.isActive !== true)) return denyLogin();
 
           if (portal.paused && user.role !== 'admin') {
             throw new Error(portal.reason);
@@ -136,10 +151,21 @@ const handler = NextAuth({
 
           const verifiedPasswordHash = user.password;
           const verifiedSessionVersion = Number(user.sessionVersion || 0);
-          const passwordCheck = await measureLoginPhase(phases, 'passwordVerification', () =>
-            verifyPassword(password, verifiedPasswordHash)
-          );
-          if (!passwordCheck.matches) return denyLogin();
+          let studentLoginVersion: number | undefined;
+          let needsRehash = false;
+          if (studentRollNoLogin) {
+            const policy = await readStudentLoginPolicy();
+            studentLoginVersion = policy.version;
+            if (!isStudentLoginSessionAllowed(policy, { role: user.role, studentLoginVersion })) {
+              throw new Error('STUDENT_LOGIN_MODE_ENDED');
+            }
+          } else {
+            const passwordCheck = await measureLoginPhase(phases, 'passwordVerification', () =>
+              verifyPassword(password, verifiedPasswordHash)
+            );
+            if (!passwordCheck.matches) return denyLogin();
+            needsRehash = passwordCheck.needsRehash;
+          }
 
           const vivaAccessRestricted = await measureLoginPhase(phases, 'restriction', () =>
             isVivaSessionAccessRestricted(user._id.toString())
@@ -147,9 +173,12 @@ const handler = NextAuth({
           if (vivaAccessRestricted) {
             throw new Error(VIVA_ACTIVE_SESSION_ACCESS_ERROR);
           }
+          if (studentRollNoLogin && !isStudentLoginSessionAllowed(
+            await readStudentLoginPolicy(), { role: user.role, studentLoginVersion }
+          )) throw new Error('STUDENT_LOGIN_MODE_ENDED');
 
           await measureLoginPhase(phases, 'successfulLoginWrites', async () => {
-            if (passwordCheck.needsRehash) {
+            if (needsRehash) {
               const rehashedPassword = await hashPassword(password, { enforceLengthPolicy: false });
               await User.updateOne(
                 {
@@ -164,7 +193,7 @@ const handler = NextAuth({
             const currentMonth = { $dateToString: { format: '%Y-%m', date: '$$NOW', timezone: PORTAL_TIME_ZONE } };
             const activityWrite = isPortalActivityActorRole(user.role)
               ? recordPortalActivity({
-                action: 'login',
+                action: studentRollNoLogin ? 'student-rollno-login' : 'login',
                 actorId: user._id.toString(),
                 actorRole: user.role,
                 actorName: user.name,
@@ -200,6 +229,8 @@ const handler = NextAuth({
             rollNo: user.rollNo,
             role: user.role,
             sessionVersion: verifiedSessionVersion,
+            authMethod: studentRollNoLogin ? 'student-rollno' : 'password',
+            studentLoginVersion,
           };
         } finally {
           logLoginPhases(startedAt, phases, outcome);
@@ -215,10 +246,22 @@ const handler = NextAuth({
         token.rollNo = user.rollNo;
         token.name = user.name;
         token.sessionVersion = user.sessionVersion;
+        token.authMethod = user.authMethod;
+        token.studentLoginVersion = user.studentLoginVersion;
       }
       return token;
     },
     async session({ session, token }) {
+      if (token.authMethod === 'student-rollno') {
+        session.authMethod = 'student-rollno';
+        try {
+          session.studentLoginStatus = isStudentLoginSessionAllowed(await getStudentLoginPolicy(), token)
+            ? 'active' : 'revoked';
+        } catch {
+          // A transient read failure is not a revocation. API authorization still fails closed.
+          session.studentLoginStatus = 'unavailable';
+        }
+      }
       if (session.user) {
         session.user.id = token.id as string;
         session.user.role = token.role as string;

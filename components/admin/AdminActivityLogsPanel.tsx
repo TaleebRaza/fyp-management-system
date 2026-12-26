@@ -43,6 +43,9 @@ const ACTION_DETAILS: Record<PortalActivityAction, {
   variant: 'default' | 'accent' | 'success' | 'warning' | 'muted';
 }> = {
   login: { label: 'Signed in', icon: LogIn, variant: 'success' },
+  'student-rollno-login': { label: 'Signed in using roll number only', icon: LogIn, variant: 'warning' },
+  'admin-student-login-enabled': { label: 'Enabled student login without passwords', icon: Settings2, variant: 'warning' },
+  'admin-student-login-disabled': { label: 'Restored student password login', icon: Settings2, variant: 'success' },
   logout: { label: 'Signed out', icon: LogOut, variant: 'muted' },
   'password-changed': { label: 'Changed their password', icon: KeyRound, variant: 'warning' },
   'student-registered': { label: 'Registered a student account', icon: UserRoundCog, variant: 'success' },

@@ -8,6 +8,7 @@ import { isSameOriginMutation } from './origin';
 import { isVivaSessionAccessRestricted } from '../vivaAccessRestriction';
 import { getPortalPause } from '../portalPause';
 import { hasStudentName, isValidStudentProgram } from '../studentProfile';
+import { getStudentLoginPolicy, isStudentLoginSessionAllowed } from '../studentLoginPolicy';
 
 export type UserRole = 'admin' | 'supervisor' | 'student';
 
@@ -53,6 +54,9 @@ export async function getCurrentUser<ExtraFields extends object = Record<never, 
   const { _id, role, name, rollNo, sessionVersion, ...extraFields } =
     user as unknown as Record<string, unknown>;
   if (Number(token.sessionVersion ?? 0) !== Number(sessionVersion ?? 0)) return null;
+  if (token.authMethod === 'student-rollno' && !isStudentLoginSessionAllowed(
+    await getStudentLoginPolicy(), { role, studentLoginVersion: token.studentLoginVersion }
+  )) return null;
   return {
     ...extraFields,
     id: String(_id),

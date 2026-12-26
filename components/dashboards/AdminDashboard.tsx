@@ -25,6 +25,7 @@ import AdminOverviewSection from '../admin/AdminOverviewSection';
 import AdminHeadlineSection from '../admin/AdminHeadlineSection';
 import AdminStudentsSection from '../admin/AdminStudentsSection';
 import StudentImport from '../admin/StudentImport';
+import StudentLoginControl from '../admin/StudentLoginControl';
 import StudentMessagesPanel from '../messages/StudentMessagesPanel';
 import AdminSupervisorsSection, {
   SupervisorSlotEditorDialog,
@@ -93,6 +94,8 @@ const AdminDashboard = ({
   onPortalPauseChange,
   passwordChangesPaused,
   onPasswordChangesPause,
+  studentPasswordlessLoginEnabled,
+  onStudentLoginChange,
 }: AdminDashboardProps) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [studentsOpened, setStudentsOpened] = useState(false);
@@ -319,6 +322,7 @@ const AdminDashboard = ({
               students={reports.summary?.students}
               supervisors={reports.summary?.supervisors}
               portalPaused={portalPaused}
+              studentPasswordlessLoginEnabled={studentPasswordlessLoginEnabled}
               registrationPolicy={registrationPolicy}
               projects={reports.summary?.projects}
               reviewQueue={reports.summary?.reviewQueue}
@@ -402,6 +406,7 @@ const AdminDashboard = ({
           <p className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">{portalPaused ? 'The portal is paused for students and supervisors.' : 'The portal is open to students and supervisors.'}</p>
           {portalPaused && portalPauseReason && <p className="mt-3 rounded-xl bg-[var(--color-surface-muted)] p-3 text-sm">{portalPauseReason}</p>}
           <Button className="mt-5" variant={portalPaused ? 'primary' : 'danger'} disabled={isUpdatingPortal} onClick={togglePortal}><PauseCircle size={16} />{portalPaused ? 'Reopen portal' : 'Pause portal'}</Button>
+          <StudentLoginControl onChange={onStudentLoginChange} />
           <div className="mt-6 border-t border-[var(--color-border)] pt-5">
             <h3 className="font-semibold">Self-service password reset</h3>
             <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">

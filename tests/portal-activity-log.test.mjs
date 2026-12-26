@@ -72,7 +72,7 @@ test('records actor identity with the requested authentication and project revie
     readFile(new URL('../components/admin/AdminActivityLogsPanel.tsx', import.meta.url), 'utf8'),
   ]);
 
-  assert.match(authRoute, /action: 'login'/);
+  assert.match(authRoute, /action: studentRollNoLogin \? 'student-rollno-login' : 'login'/);
   assert.match(authRoute, /action: 'logout'/);
   assert.match(authRoute, /actorName: user\.name/);
   assert.match(authRoute, /actorRollNo: user\.rollNo/);

@@ -89,10 +89,16 @@ export default function App() {
   const loadPortalStatus = useCallback(async () => {
     try {
       const response = await fetch('/api/portal-status', { cache: 'no-store' });
-      if (response.ok) setPortalStatus(await response.json());
+      if (!response.ok) throw new Error('Portal status unavailable');
+      setPortalStatus(await response.json());
     } catch (error) {
+      setPortalStatus((current) => current && { ...current, studentPasswordlessLoginEnabled: false });
       console.error('Unable to load portal status:', error);
     }
+  }, []);
+
+  const handleStudentLoginChange = useCallback((studentPasswordlessLoginEnabled: boolean) => {
+    setPortalStatus((current) => current && { ...current, studentPasswordlessLoginEnabled });
   }, []);
 
   useEffect(() => {
@@ -103,6 +109,14 @@ export default function App() {
       window.removeEventListener('focus', loadPortalStatus);
     };
   }, [loadPortalStatus]);
+
+  useEffect(() => {
+    if (status !== 'unauthenticated') return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadPortalStatus();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [status, loadPortalStatus]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -224,11 +238,15 @@ export default function App() {
           portalPaused={portalStatus?.paused}
           portalPauseReason={portalStatus?.reason}
           onPortalPauseChange={(paused, reason) => setPortalStatus((current) => ({
+            ...current,
             passwordChangesPaused: current?.passwordChangesPaused ?? false,
+            studentPasswordlessLoginEnabled: current?.studentPasswordlessLoginEnabled ?? false,
             paused,
             reason,
           }))}
           passwordChangesPaused={portalStatus?.passwordChangesPaused}
+          studentPasswordlessLoginEnabled={portalStatus?.studentPasswordlessLoginEnabled}
+          onStudentLoginChange={handleStudentLoginChange}
           onPasswordChangesPause={(passwordChangesPaused) => setPortalStatus((current) =>
             current && { ...current, passwordChangesPaused }
           )}
@@ -314,9 +332,11 @@ export default function App() {
         portalPaused={portalStatus?.paused}
         portalPauseReason={portalStatus?.reason}
         passwordChangesPaused={portalStatus?.passwordChangesPaused}
+        studentPasswordlessLoginEnabled={portalStatus?.studentPasswordlessLoginEnabled}
+        refreshPortalStatus={loadPortalStatus}
       />
     );
-  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus]);
+  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus, handleStudentLoginChange]);
 
   if (!isClient || status === 'loading') {
     return (
