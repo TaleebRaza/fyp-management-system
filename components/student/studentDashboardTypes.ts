@@ -129,6 +129,7 @@ export type AcademicForm = {
 export type StudentDashboardProps = {
   isDarkMode?: boolean;
   onToggleTheme?: () => void;
+  profileUpdatesPaused?: boolean;
   session: Session;
   showDialog: ShowDialog;
 };

@@ -71,16 +71,16 @@ export async function requireCurrentUser<ExtraFields extends object = Record<nev
 ): Promise<CurrentUser<ExtraFields> | null> {
   const currentUser = await getCurrentUser<ExtraFields>(req, extraProjection);
   if (!currentUser) return null;
-  if (currentUser.role === 'student' && !allowIncompleteProfile
-    && (!hasStudentName(currentUser.name, currentUser.rollNo)
-      || !isValidStudentProgram(currentUser.program?.trim() || '')
-      || !currentUser.batch?.trim())) return null;
-
   const [portal, vivaAccessRestricted] = await Promise.all([
     currentUser.role === 'admin' ? Promise.resolve(null) : getPortalPause(),
     isVivaSessionAccessRestricted(currentUser.id),
   ]);
   if (portal?.paused || vivaAccessRestricted) return null;
+  if (currentUser.role === 'student' && !allowIncompleteProfile
+    && !portal?.profileUpdatesPaused
+    && (!hasStudentName(currentUser.name, currentUser.rollNo)
+      || !isValidStudentProgram(currentUser.program?.trim() || '')
+      || !currentUser.batch?.trim())) return null;
 
   return !allowedRoles || allowedRoles.includes(currentUser.role) ? currentUser : null;
 }

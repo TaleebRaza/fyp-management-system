@@ -225,12 +225,17 @@ export default function App() {
           portalPauseReason={portalStatus?.reason}
           onPortalPauseChange={(paused, reason) => setPortalStatus((current) => ({
             passwordChangesPaused: current?.passwordChangesPaused ?? false,
+            profileUpdatesPaused: current?.profileUpdatesPaused ?? false,
             paused,
             reason,
           }))}
           passwordChangesPaused={portalStatus?.passwordChangesPaused}
           onPasswordChangesPause={(passwordChangesPaused) => setPortalStatus((current) =>
             current && { ...current, passwordChangesPaused }
+          )}
+          profileUpdatesPaused={portalStatus?.profileUpdatesPaused}
+          onProfileUpdatesPause={(profileUpdatesPaused) => setPortalStatus((current) =>
+            current && { ...current, profileUpdatesPaused }
           )}
         />
       );
@@ -267,6 +272,7 @@ export default function App() {
         onToggleTheme={() => setIsDarkMode((current) => !current)}
         session={session}
         showDialog={showDialog}
+        profileUpdatesPaused={portalStatus?.profileUpdatesPaused}
       />
     );
   }

@@ -48,11 +48,30 @@ export async function PATCH(req: NextRequest) {
 
     const json = await readBoundedJson(req, JSON_BODY_LIMITS.control);
     if (!json.ok) return json.response;
-    const body = json.value as { passwordChangesPaused?: unknown } | null;
-    if (typeof body?.passwordChangesPaused !== 'boolean') {
-      return NextResponse.json({ error: 'Password change status must be paused or active.' }, { status: 400 });
+    const body = json.value as {
+      passwordChangesPaused?: unknown;
+      profileUpdatesPaused?: unknown;
+    } | null;
+    if (!body || (
+      body.passwordChangesPaused === undefined &&
+      body.profileUpdatesPaused === undefined
+    )) {
+      return NextResponse.json({ error: 'Provide a portal setting to update.' }, { status: 400 });
     }
-    const setting = { passwordChangesPaused: body.passwordChangesPaused };
+    if (
+      (body.passwordChangesPaused !== undefined && typeof body.passwordChangesPaused !== 'boolean') ||
+      (body.profileUpdatesPaused !== undefined && typeof body.profileUpdatesPaused !== 'boolean')
+    ) {
+      return NextResponse.json({ error: 'Portal settings must be enabled or disabled.' }, { status: 400 });
+    }
+    const setting = {
+      ...(typeof body.passwordChangesPaused === 'boolean'
+        ? { passwordChangesPaused: body.passwordChangesPaused }
+        : {}),
+      ...(typeof body.profileUpdatesPaused === 'boolean'
+        ? { profileUpdatesPaused: body.profileUpdatesPaused }
+        : {}),
+    };
 
     await SystemConfig.updateOne(
       { configKey: PORTAL_CONFIG_KEY },

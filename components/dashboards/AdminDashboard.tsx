@@ -93,6 +93,8 @@ const AdminDashboard = ({
   onPortalPauseChange,
   passwordChangesPaused,
   onPasswordChangesPause,
+  profileUpdatesPaused,
+  onProfileUpdatesPause,
 }: AdminDashboardProps) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [studentsOpened, setStudentsOpened] = useState(false);
@@ -153,17 +155,25 @@ const AdminDashboard = ({
     });
   };
 
-  const updatePortalSetting = async (passwordChangesPaused: boolean) => {
+  const updatePortalSetting = async (setting: {
+    passwordChangesPaused?: boolean;
+    profileUpdatesPaused?: boolean;
+  }) => {
     setIsUpdatingPortal(true);
     try {
       const response = await fetch('/api/admin/portal-status', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passwordChangesPaused }),
+        body: JSON.stringify(setting),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      onPasswordChangesPause?.(result.passwordChangesPaused);
+      if (typeof result.passwordChangesPaused === 'boolean') {
+        onPasswordChangesPause?.(result.passwordChangesPaused);
+      }
+      if (typeof result.profileUpdatesPaused === 'boolean') {
+        onProfileUpdatesPause?.(result.profileUpdatesPaused);
+      }
     } catch (error) {
       showDialog({
         title: 'Portal setting could not be saved',
@@ -405,7 +415,7 @@ const AdminDashboard = ({
           <div className="mt-6 border-t border-[var(--color-border)] pt-5">
             <h3 className="font-semibold">Self-service password reset</h3>
             <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">
-              {passwordChangesPaused === undefined ? 'Checking password change status…' : passwordChangesPaused
+              {passwordChangesPaused === undefined ? 'Checking password change status...' : passwordChangesPaused
                 ? 'Self-service resets are paused. Admins can still update student passwords through Import Students.'
                 : 'Users can reset their passwords from the sign-in screen.'}
             </p>
@@ -413,10 +423,27 @@ const AdminDashboard = ({
               className="mt-4"
               variant="outline"
               disabled={isUpdatingPortal || passwordChangesPaused === undefined}
-              onClick={() => updatePortalSetting(!passwordChangesPaused)}
+              onClick={() => updatePortalSetting({ passwordChangesPaused: !passwordChangesPaused })}
             >
               <LockKeyhole size={16} />
               {passwordChangesPaused ? 'Resume password changes' : 'Pause password changes'}
+            </Button>
+          </div>
+          <div className="mt-6 border-t border-[var(--color-border)] pt-5">
+            <h3 className="font-semibold">Student profile updates</h3>
+            <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">
+              {profileUpdatesPaused === undefined ? 'Checking profile update status...' : profileUpdatesPaused
+                ? 'Students can sign in and use the portal, but cannot update their profile.'
+                : 'Students can update their profile.'}
+            </p>
+            <Button
+              className="mt-4"
+              variant="outline"
+              disabled={isUpdatingPortal || profileUpdatesPaused === undefined}
+              onClick={() => updatePortalSetting({ profileUpdatesPaused: !profileUpdatesPaused })}
+            >
+              <LockKeyhole size={16} />
+              {profileUpdatesPaused ? 'Resume profile updates' : 'Pause profile updates'}
             </Button>
           </div>
         </section>}

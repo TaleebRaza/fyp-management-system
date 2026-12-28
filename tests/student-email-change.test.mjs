@@ -165,6 +165,7 @@ test('route takes account identity from authenticated student, rejects unauthent
       if (name === 'next/server') return { NextResponse: Response };
       if (name.endsWith('/security/auth')) return { requireCurrentUser: async (_req, roles) => { assert.equal(JSON.stringify(roles), '["student"]'); return authenticated ? { id: 'authenticated-student' } : null; } };
       if (name.endsWith('/security/request')) return helpers;
+      if (name.endsWith('/portalPause')) return { getPortalPause: async () => ({ profileUpdatesPaused: false }) };
       if (name.endsWith('/auth/studentEmailChange')) return { updateStudentEmail: async (...args) => { calls.push(args); return { status: 200, body: { message: 'Done' } }; } };
       throw new Error('Unexpected import');
     },

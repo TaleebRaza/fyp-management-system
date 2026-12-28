@@ -21,3 +21,21 @@ test('portal pause is server-enforced and keeps only admin access', async () => 
   assert.match(login, /Administrator access only/);
   assert.match(login, /!portalPaused && <div/);
 });
+
+test('admins can pause profile edits while students retain dashboard access', async () => {
+  const [adminRoute, studentRoute, emailRoute, authGuard, adminDashboard, profile] = await Promise.all([
+    readFile(new URL('../app/api/admin/portal-status/route.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/api/dashboard/student/route.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/api/dashboard/student/email/route.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/security/auth.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/dashboards/AdminDashboard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/student/StudentProfileSection.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(adminRoute, /profileUpdatesPaused\?: unknown/);
+  assert.match(studentRoute, /\['completeProfile', 'updateName', 'updateProgramBatch'\]/);
+  assert.match(emailRoute, /\.profileUpdatesPaused\)/);
+  assert.match(authGuard, /!portal\?\.profileUpdatesPaused/);
+  assert.match(adminDashboard, /Pause profile updates/);
+  assert.match(profile, /disabled=\{profileUpdatesPaused !== false\}/);
+});

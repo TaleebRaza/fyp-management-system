@@ -14,6 +14,8 @@ export type AdminDashboardProps = {
   onPortalPauseChange?: (paused: boolean, reason: string) => void;
   passwordChangesPaused?: boolean;
   onPasswordChangesPause?: (paused: boolean) => void;
+  profileUpdatesPaused?: boolean;
+  onProfileUpdatesPause?: (paused: boolean) => void;
 };
 
 export type AdminSupervisor = {

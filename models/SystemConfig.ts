@@ -8,6 +8,7 @@ const SystemConfigSchema = new Schema({
   portalPaused: { type: Boolean, default: false },
   portalPauseReason: { type: String, trim: true, maxlength: 500, default: '' },
   passwordChangesPaused: { type: Boolean, default: false },
+  profileUpdatesPaused: { type: Boolean, default: false },
   passwordWriteVersion: { type: Number },
 }, { timestamps: true });
 

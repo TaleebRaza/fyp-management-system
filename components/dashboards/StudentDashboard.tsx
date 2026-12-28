@@ -49,7 +49,13 @@ const StudentVivaWorkspace = dynamic(() => import('../student/StudentVivaWorkspa
 });
 const StudentProfileCompletion = dynamic(() => import('../student/StudentProfileCompletion'));
 
-const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDialog }: StudentDashboardProps) => {
+const StudentDashboard = ({
+  isDarkMode = false,
+  onToggleTheme,
+  profileUpdatesPaused,
+  session,
+  showDialog,
+}: StudentDashboardProps) => {
   const [isVivaView, setIsVivaView] = useState(false);
 
   useVivaAccessRestriction(showDialog);
@@ -411,6 +417,7 @@ const StudentDashboard = ({ isDarkMode = false, onToggleTheme, session, showDial
             currentProgramName={currentProgramName}
             batch={me?.batch}
             academicChangesLocked={Boolean(data?.project?.vivaGraded)}
+            profileUpdatesPaused={profileUpdatesPaused}
             onOpenAcademicEditor={openAcademicEditor}
             onOpenNameEditor={openNameEditor}
           />

@@ -6,8 +6,9 @@ import { Loader2, Mail } from 'lucide-react';
 import { Button, Dialog, StyledInput } from '../ui';
 import type { StudentDashboardProps } from './studentDashboardTypes';
 
-export default function StudentEmailChange({ currentEmail, showDialog }: {
+export default function StudentEmailChange({ currentEmail, disabled = false, showDialog }: {
   currentEmail?: string;
+  disabled?: boolean;
   showDialog: StudentDashboardProps['showDialog'];
 }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +47,7 @@ export default function StudentEmailChange({ currentEmail, showDialog }: {
   }
 
   return <>
-    <Button variant="outline" className="w-full" onClick={() => setOpen(true)}><Mail size={15} />Change email</Button>
+    <Button variant="outline" className="w-full" disabled={disabled} onClick={() => setOpen(true)}><Mail size={15} />Change email</Button>
     <Dialog open={open} onClose={close} closeDisabled={busy} title="Change account email" description="Verify your new student email. One change every 24 hours.">
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <p className="break-all text-sm text-[var(--color-text-muted)]">Current email: {currentEmail || 'Not assigned'}</p>

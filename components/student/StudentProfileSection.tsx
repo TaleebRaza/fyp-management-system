@@ -4,13 +4,14 @@ import { Button } from '../ui';
 import type { StudentDashboardProps } from './studentDashboardTypes';
 
 export default function StudentProfileSection({
-  name, email, currentProgramName, batch, academicChangesLocked, onOpenAcademicEditor, onOpenNameEditor, showDialog,
+  name, email, currentProgramName, batch, academicChangesLocked, profileUpdatesPaused, onOpenAcademicEditor, onOpenNameEditor, showDialog,
 }: {
   name?: string;
   email?: string;
   currentProgramName: string;
   batch?: string;
   academicChangesLocked: boolean;
+  profileUpdatesPaused?: boolean;
   onOpenAcademicEditor: () => void;
   onOpenNameEditor: () => void;
   showDialog: StudentDashboardProps['showDialog'];
@@ -26,11 +27,17 @@ export default function StudentProfileSection({
         <div><dt className="text-[var(--color-text-muted)]">Batch</dt><dd className="mt-1 font-semibold">{batch || 'Not set'}</dd></div>
       </dl>
       <div className="mt-5 space-y-2">
-        <StudentEmailChange currentEmail={email} showDialog={showDialog} />
-        <Button variant="outline" className="w-full" onClick={onOpenNameEditor}><Pencil size={15} />Edit name</Button>
-        <Button variant="outline" className="w-full" disabled={academicChangesLocked} onClick={onOpenAcademicEditor}><Settings size={15} />Program / batch</Button>
+        <StudentEmailChange currentEmail={email} disabled={profileUpdatesPaused !== false} showDialog={showDialog} />
+        <Button variant="outline" className="w-full" disabled={profileUpdatesPaused !== false} onClick={onOpenNameEditor}><Pencil size={15} />Edit name</Button>
+        <Button variant="outline" className="w-full" disabled={academicChangesLocked || profileUpdatesPaused !== false} onClick={onOpenAcademicEditor}><Settings size={15} />Program / batch</Button>
       </div>
-      <p className="mt-3 text-xs leading-5 text-[var(--color-text-muted)]">Existing verification and change limits apply. Changing program or batch can reset your project and team assignment.</p>
+      <p className="mt-3 text-xs leading-5 text-[var(--color-text-muted)]">
+        {profileUpdatesPaused === undefined
+          ? 'Checking profile update status...'
+          : profileUpdatesPaused
+          ? 'Profile updates are paused by the administrator.'
+          : 'Existing verification and change limits apply. Changing program or batch can reset your project and team assignment.'}
+      </p>
     </section>
   );
 }

@@ -60,6 +60,7 @@ import {
   withStorageTransaction,
 } from '../../../../lib/storageProtocol';
 import { recordCurrentUserActivity } from '../../../../lib/portalActivityLog';
+import { getPortalPause } from '../../../../lib/portalPause';
 import {
   getStudentDashboard,
   STUDENT_DASHBOARD_AUTH_FIELDS,
@@ -97,7 +98,9 @@ export async function GET(req: NextRequest) {
     }
 
     const profile = readStudentProfile(currentUser);
-    const data = !profile.name || !profile.program || !profile.batch
+    const incompleteProfile = !profile.name || !profile.program || !profile.batch;
+    const profileUpdatesPaused = incompleteProfile && (await getPortalPause()).profileUpdatesPaused;
+    const data = incompleteProfile && !profileUpdatesPaused
       ? { incompleteProfile: profile }
       : finesOnly ? await readStudentFines(currentUser) : await getStudentDashboard(currentUser);
     return NextResponse.json(
@@ -233,6 +236,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid student action.' }, { status: 400 });
     }
     const action = body.action;
+    if (
+      ['completeProfile', 'updateName', 'updateProgramBatch'].includes(String(action)) &&
+      (await getPortalPause()).profileUpdatesPaused
+    ) {
+      return NextResponse.json(
+        { error: 'Profile updates are currently paused by the administrator.' },
+        { status: 403 }
+      );
+    }
 
     if (action === 'completeProfile') {
       const profile = readStudentProfile(currentUser);
