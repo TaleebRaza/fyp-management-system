@@ -85,6 +85,15 @@ export default function App() {
   });
 
   const { data: session, status } = useSession();
+  // NextAuth update() retains the current session while reporting "loading".
+  // Keep the student's native file input mounted when returning from the picker.
+  // Initial loading has no session; revoked temporary sessions are removed by the guard.
+  const showAuthenticatedWorkspace = status === 'authenticated' || (
+    status === 'loading'
+    && session?.user?.role === 'student'
+    && Boolean(session.user.id)
+    && session.studentLoginStatus !== 'revoked'
+  );
 
   const handleStudentLoginChange = useCallback((studentPasswordlessLoginEnabled: boolean) => {
     setPortalStatus((current) => current && { ...current, studentPasswordlessLoginEnabled });
@@ -223,7 +232,7 @@ export default function App() {
 
   // ✅ useCallback - only recreated when dependencies change
   const renderView = useCallback(() => {
-    if (status === "authenticated" && session?.user) {
+    if (showAuthenticatedWorkspace && session?.user) {
   const role = (session.user as { role?: string }).role;
 
   if (role === 'admin') {
@@ -349,9 +358,9 @@ export default function App() {
         passwordChangesPaused={portalStatus?.passwordChangesPaused}
       />
     );
-  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus, handleStudentLoginChange]);
+  }, [showAuthenticatedWorkspace, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus, handleStudentLoginChange]);
 
-  if (!isClient || status === 'loading') {
+  if (!isClient || (status === 'loading' && !showAuthenticatedWorkspace)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)]">
         <Loader2 className="animate-spin text-[var(--color-accent)]" size={40} />
@@ -371,7 +380,7 @@ export default function App() {
     );
   }
 
-  const showPublicChrome = status !== 'authenticated'
+  const showPublicChrome = !showAuthenticatedWorkspace
     || (portalStatus?.paused && (session?.user as { role?: string } | undefined)?.role !== 'admin');
 
   return (
