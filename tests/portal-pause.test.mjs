@@ -34,8 +34,9 @@ test('admins can pause profile edits while students retain dashboard access', as
 
   assert.match(adminRoute, /profileUpdatesPaused\?: unknown/);
   assert.match(studentRoute, /\['completeProfile', 'updateName', 'updateProgramBatch'\]/);
-  assert.match(emailRoute, /\.profileUpdatesPaused\)/);
-  assert.match(authGuard, /!portal\?\.profileUpdatesPaused/);
-  assert.match(adminDashboard, /Pause profile updates/);
+  assert.match(emailRoute, /await areStudentProfileEditsLocked\(\)/);
+  assert.doesNotMatch(authGuard, /profileUpdatesPaused/);
+  assert.match(adminDashboard, /Lock student profile editing/);
+  assert.match(adminDashboard, /role="switch"\s+aria-labelledby="profile-lock-label"[^>]*aria-checked=\{profileUpdatesPaused === true\}/);
   assert.match(profile, /disabled=\{profileUpdatesPaused !== false\}/);
 });

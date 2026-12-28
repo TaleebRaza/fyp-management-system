@@ -158,6 +158,7 @@ test('route takes account identity from authenticated student, rejects unauthent
   const helpers = await importTypeScriptModuleWithDependencies('lib/security/request.ts');
   const exports = {}, calls = [];
   let authenticated = true;
+  let locked = false;
   vm.runInNewContext(compiled, {
     exports, console: { error: () => {} },
     require: (name) => {
@@ -165,7 +166,7 @@ test('route takes account identity from authenticated student, rejects unauthent
       if (name === 'next/server') return { NextResponse: Response };
       if (name.endsWith('/security/auth')) return { requireCurrentUser: async (_req, roles) => { assert.equal(JSON.stringify(roles), '["student"]'); return authenticated ? { id: 'authenticated-student' } : null; } };
       if (name.endsWith('/security/request')) return helpers;
-      if (name.endsWith('/portalPause')) return { getPortalPause: async () => ({ profileUpdatesPaused: false }) };
+      if (name.endsWith('/portalPause')) return { areStudentProfileEditsLocked: async () => locked };
       if (name.endsWith('/auth/studentEmailChange')) return { updateStudentEmail: async (...args) => { calls.push(args); return { status: 200, body: { message: 'Done' } }; } };
       throw new Error('Unexpected import');
     },
@@ -173,6 +174,12 @@ test('route takes account identity from authenticated student, rejects unauthent
   const req = (value) => new Request('https://example.com/api/dashboard/student/email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: value });
   assert.equal((await exports.POST(req(JSON.stringify({ ...body, id: 'other-student' })))).status, 200);
   assert.equal(calls[0][0], 'authenticated-student');
+  locked = true;
+  for (const action of ['request', 'confirm']) {
+    assert.equal((await exports.POST(req(JSON.stringify({ ...body, action, otp: '123456' })))).status, 403);
+  }
+  assert.equal(calls.length, 1, 'neither sending nor confirming a code may reach the email service while locked');
+  locked = false;
   assert.equal((await exports.POST(req('{'))).status, 400);
   authenticated = false;
   assert.equal((await exports.POST(req(JSON.stringify(body)))).status, 401);

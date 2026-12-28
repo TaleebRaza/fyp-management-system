@@ -429,22 +429,28 @@ const AdminDashboard = ({
               {passwordChangesPaused ? 'Resume password changes' : 'Pause password changes'}
             </Button>
           </div>
-          <div className="mt-6 border-t border-[var(--color-border)] pt-5">
-            <h3 className="font-semibold">Student profile updates</h3>
-            <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">
-              {profileUpdatesPaused === undefined ? 'Checking profile update status...' : profileUpdatesPaused
-                ? 'Students can sign in and use the portal, but cannot update their profile.'
-                : 'Students can update their profile.'}
-            </p>
-            <Button
-              className="mt-4"
-              variant="outline"
+          <div className="mt-6 flex items-start justify-between gap-4 border-t border-[var(--color-border)] pt-5">
+            <div>
+              <h3 id="profile-lock-label" className="font-semibold">Lock student profile editing</h3>
+              <p id="profile-lock-description" className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">
+                When on, students can view their name, email, program and batch but cannot edit them.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-labelledby="profile-lock-label"
+              aria-describedby="profile-lock-description"
+              aria-checked={profileUpdatesPaused === true}
               disabled={isUpdatingPortal || profileUpdatesPaused === undefined}
               onClick={() => updatePortalSetting({ profileUpdatesPaused: !profileUpdatesPaused })}
+              className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-1 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
             >
-              <LockKeyhole size={16} />
-              {profileUpdatesPaused ? 'Resume profile updates' : 'Pause profile updates'}
-            </Button>
+              {profileUpdatesPaused === undefined ? 'Checking…' : profileUpdatesPaused ? 'ON' : 'OFF'}
+              <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full p-1 ${profileUpdatesPaused ? 'justify-end bg-[var(--color-primary)]' : 'justify-start bg-[var(--color-text-muted)]'}`}>
+                <span className="h-4 w-4 rounded-full bg-white" />
+              </span>
+            </button>
           </div>
         </section>}
 

@@ -77,7 +77,6 @@ export async function requireCurrentUser<ExtraFields extends object = Record<nev
   ]);
   if (portal?.paused || vivaAccessRestricted) return null;
   if (currentUser.role === 'student' && !allowIncompleteProfile
-    && !portal?.profileUpdatesPaused
     && (!hasStudentName(currentUser.name, currentUser.rollNo)
       || !isValidStudentProgram(currentUser.program?.trim() || '')
       || !currentUser.batch?.trim())) return null;

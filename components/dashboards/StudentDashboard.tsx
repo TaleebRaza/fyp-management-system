@@ -53,6 +53,7 @@ const StudentDashboard = ({
   isDarkMode = false,
   onToggleTheme,
   profileUpdatesPaused,
+  refreshPortalStatus,
   session,
   showDialog,
 }: StudentDashboardProps) => {
@@ -236,6 +237,16 @@ const StudentDashboard = ({
   const isSubmitting =
     isProjectSubmitting || isSupervisorSubmitting || isTeamSubmitting;
 
+  const viewingProfile = activeTab === 'profile' || Boolean(data?.incompleteProfile);
+  useEffect(() => {
+    if (!viewingProfile || !refreshPortalStatus) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void refreshPortalStatus();
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    return () => window.clearInterval(timer);
+  }, [viewingProfile, refreshPortalStatus]);
+
   const openNameEditor = () => {
     showDialog({
       type: 'prompt',
@@ -278,7 +289,7 @@ const StudentDashboard = ({
   }
 
   if (data?.incompleteProfile) {
-    return <StudentProfileCompletion profile={data.incompleteProfile} onComplete={fetchData} />;
+    return <StudentProfileCompletion profile={data.incompleteProfile} onComplete={fetchData} profileUpdatesPaused={profileUpdatesPaused} />;
   }
 
   if (isVivaView) {
@@ -440,7 +451,7 @@ const StudentDashboard = ({
       />
 
       <AcademicUpdateDialog
-        open={isAcademicDialogOpen}
+        open={isAcademicDialogOpen && profileUpdatesPaused === false}
         onClose={closeAcademicEditor}
         isWarningStep={isAcademicWarningStep}
         onBack={() => setIsAcademicWarningStep(false)}

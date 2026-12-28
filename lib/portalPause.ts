@@ -23,6 +23,14 @@ export function invalidatePortalPauseCache(): void {
   portalPauseCacheGeneration += 1;
 }
 
+// A profile edit must see the latest admin decision even on another server instance.
+export async function areStudentProfileEditsLocked(): Promise<boolean> {
+  await connectToDatabase();
+  const config = await SystemConfig.findOne({ configKey: PORTAL_CONFIG_KEY })
+    .select('profileUpdatesPaused').lean();
+  return config?.profileUpdatesPaused === true;
+}
+
 export async function getPortalPause(): Promise<PortalStatus> {
   if (cachedPortalPause && cachedPortalPause.expiresAt > Date.now()) {
     return cachedPortalPause.value;

@@ -273,6 +273,7 @@ export default function App() {
         session={session}
         showDialog={showDialog}
         profileUpdatesPaused={portalStatus?.profileUpdatesPaused}
+        refreshPortalStatus={loadPortalStatus}
       />
     );
   }
@@ -322,7 +323,7 @@ export default function App() {
         passwordChangesPaused={portalStatus?.passwordChangesPaused}
       />
     );
-  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus]);
+  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus]);
 
   if (!isClient || status === 'loading') {
     return (

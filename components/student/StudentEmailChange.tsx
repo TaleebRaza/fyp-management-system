@@ -25,7 +25,7 @@ export default function StudentEmailChange({ currentEmail, disabled = false, sho
     setEmail(''); setPassword(''); setOtp(''); setRequested(false); setMessage('');
   }
   async function submit() {
-    if (busy) return;
+    if (busy || disabled) return;
     setBusy(true); setMessage('');
     try {
       const response = await fetch('/api/dashboard/student/email', {
@@ -48,7 +48,7 @@ export default function StudentEmailChange({ currentEmail, disabled = false, sho
 
   return <>
     <Button variant="outline" className="w-full" disabled={disabled} onClick={() => setOpen(true)}><Mail size={15} />Change email</Button>
-    <Dialog open={open} onClose={close} closeDisabled={busy} title="Change account email" description="Verify your new student email. One change every 24 hours.">
+    <Dialog open={open && !disabled} onClose={close} closeDisabled={busy} title="Change account email" description="Verify your new student email. One change every 24 hours.">
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <p className="break-all text-sm text-[var(--color-text-muted)]">Current email: {currentEmail || 'Not assigned'}</p>
         <div>

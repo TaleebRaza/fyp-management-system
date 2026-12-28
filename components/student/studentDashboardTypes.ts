@@ -130,6 +130,7 @@ export type StudentDashboardProps = {
   isDarkMode?: boolean;
   onToggleTheme?: () => void;
   profileUpdatesPaused?: boolean;
+  refreshPortalStatus?: () => Promise<void>;
   session: Session;
   showDialog: ShowDialog;
 };
