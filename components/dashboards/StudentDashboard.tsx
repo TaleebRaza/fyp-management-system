@@ -52,6 +52,7 @@ const StudentProfileCompletion = dynamic(() => import('../student/StudentProfile
 const StudentDashboard = ({
   isDarkMode = false,
   onToggleTheme,
+  allowThreePersonTeamsWithoutApproval,
   profileUpdatesPaused,
   refreshPortalStatus,
   session,
@@ -75,6 +76,7 @@ const StudentDashboard = ({
     restoreProjectDraft,
     handleDomainsChange,
     handleProjectFileChange,
+    prepareProjectFileSelection,
     clearStoredProjectDraft,
     resetProjectDraft,
   } = useStudentProjectDraft(currentUserId);
@@ -120,8 +122,8 @@ const StudentDashboard = ({
     canEditProjectDetails,
     isSupervisorChangeLocked,
     announcementItems,
-  } = buildStudentDashboardViewModel(data, headline, tools);
-  const { activeTab, setActiveTab, navItems } = useStudentDashboardNavigation(Boolean(fineRestriction), () => setIsVivaView(true));
+  } = buildStudentDashboardViewModel(data, headline, tools, allowThreePersonTeamsWithoutApproval);
+  const { activeTab, setActiveTab, navItems, recoveringUpload } = useStudentDashboardNavigation(Boolean(fineRestriction), () => setIsVivaView(true), currentUserId);
   const submissionTitle = canEditProjectDetails ? title : me?.projectTitle || '';
   const submissionDescription = canEditProjectDetails ? desc : me?.projectDesc || '';
   const submissionDomains = canEditProjectDetails ? selectedDomains : savedDomainIds;
@@ -182,6 +184,7 @@ const StudentDashboard = ({
     handleResetProject,
     handleCopyInviteCode,
   } = useStudentTeamActions({
+    refreshPortalStatus,
     inviteCode: project?.inviteCode,
     canLeaveTeam,
     refreshDashboard: fetchData,
@@ -376,6 +379,8 @@ const StudentDashboard = ({
             canEditProjectDetails={canEditProjectDetails}
             canSubmit={canSubmit}
             file={file}
+            requirePdfReselection={recoveringUpload && !file}
+            onBeforeFileSelect={prepareProjectFileSelection}
             onFileChange={(nextFile) => void handleProjectFileChange(nextFile)}
             isSubmitting={isSubmitting}
             projectRatings={project?.ratings}
@@ -389,6 +394,8 @@ const StudentDashboard = ({
           <StudentTeamSection
             projectMembers={projectMembers}
             maxTeamSize={maxTeamSize}
+            supervisorApproved={project?.maxTeamSize === 3}
+            allowThreePersonTeamsWithoutApproval={allowThreePersonTeamsWithoutApproval}
             canShareInviteCode={canShareInviteCode}
             inviteCode={project?.inviteCode}
             isUnassigned={isUnassigned}

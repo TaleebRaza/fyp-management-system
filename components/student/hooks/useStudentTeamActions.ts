@@ -14,6 +14,7 @@ type UseStudentTeamActionsOptions = {
   inviteCode?: string;
   canLeaveTeam: boolean;
   refreshDashboard: () => Promise<void>;
+  refreshPortalStatus?: () => Promise<void>;
   refreshSupervisors: () => Promise<void>;
   resetProjectDraft: () => Promise<void>;
   resetTemplates: () => void;
@@ -28,6 +29,7 @@ export function useStudentTeamActions({
   inviteCode,
   canLeaveTeam,
   refreshDashboard,
+  refreshPortalStatus,
   refreshSupervisors,
   resetProjectDraft,
   resetTemplates,
@@ -64,10 +66,12 @@ export function useStudentTeamActions({
           title: 'Join failed',
           message: getErrorMessage(error, 'Unable to join the team right now.'),
         });
+        // Refresh only portal policy; dashboard refresh would overwrite unsaved drafts.
+        await refreshPortalStatus?.().catch(() => {});
       } finally {
         setIsSubmitting(false);
       }
-    }, [inviteCodeInput, refreshDashboard, showDialog]
+    }, [inviteCodeInput, refreshDashboard, refreshPortalStatus, showDialog]
   );
 
   const performLeaveTeam = useCallback(async () => {

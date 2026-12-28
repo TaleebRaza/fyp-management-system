@@ -4,7 +4,7 @@ import {
   getProjectDomainLabels,
   normalizeProjectDomainIds,
 } from '../../../config/projectDomains';
-import { getTeamCapacity } from '../../../config/appSettings';
+import { getEffectiveTeamCapacity } from '../../../config/appSettings';
 import type {
   AnnouncementItem,
   StudentDashboardData,
@@ -103,14 +103,15 @@ export function getStudentAnnouncementItems(
 export function buildStudentDashboardViewModel(
   data: StudentDashboardData | null,
   headline: string,
-  draftTools: string
+  draftTools: string,
+  allowThreePersonTeamsWithoutApproval = false
 ) {
   const me = data?.student;
   const supervisor = data?.supervisor;
   const project = data?.project;
   const fineState = getStudentFineRestrictionState(data);
   const projectMembers = Array.isArray(project?.members) ? project.members : [];
-  const maxTeamSize = getTeamCapacity(project?.maxTeamSize);
+  const maxTeamSize = getEffectiveTeamCapacity(project?.maxTeamSize, allowThreePersonTeamsWithoutApproval);
   const currentStage = project?.stage || 'PROPOSAL';
   const savedDomainIds = normalizeProjectDomainIds(
     Array.isArray(project?.domains) && project.domains.length > 0

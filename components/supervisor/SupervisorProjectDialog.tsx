@@ -13,7 +13,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { EXPANDED_TEAM_SIZE, getTeamCapacity } from '../../config/appSettings';
+import { EXPANDED_TEAM_SIZE, getEffectiveTeamCapacity, getTeamCapacity } from '../../config/appSettings';
 import { getProjectProgressionState } from '../../lib/projectReviewPolicy';
 import {
   getProjectRatingRound,
@@ -52,6 +52,7 @@ type ProjectView = 'actions' | 'details' | 'team';
 
 export default function SupervisorProjectDialog({
   project,
+  allowThreePersonTeamsWithoutApproval = false,
   onClose,
   isProcessingAction,
   onAction,
@@ -60,6 +61,7 @@ export default function SupervisorProjectDialog({
   management,
 }: {
   project: SupervisorProject | null;
+  allowThreePersonTeamsWithoutApproval?: boolean;
   onClose: () => void;
   isProcessingAction: boolean;
   onAction: (
@@ -353,7 +355,7 @@ export default function SupervisorProjectDialog({
                 <div className="mt-3 space-y-3 text-sm">
                   <div className="flex justify-between gap-3"><span className="text-[var(--color-text-muted)]">Program</span><strong>{getProgramName(getProjectProgram(project))}</strong></div>
                   <div className="flex justify-between gap-3"><span className="text-[var(--color-text-muted)]">Batch</span><strong>{project.batch || 'Not assigned'}</strong></div>
-                  <div className="flex justify-between gap-3"><span className="text-[var(--color-text-muted)]">Team</span><strong>{project.members?.length || 0} / {getTeamCapacity(project.maxTeamSize)}</strong></div>
+                  <div className="flex justify-between gap-3"><span className="text-[var(--color-text-muted)]">Team</span><strong>{project.members?.length || 0} / {Math.max(project.members?.length || 0, getEffectiveTeamCapacity(project.maxTeamSize, allowThreePersonTeamsWithoutApproval))}</strong></div>
                 </div>
               </section>
 
@@ -391,8 +393,11 @@ export default function SupervisorProjectDialog({
 
               <section className="portal-bento-tile portal-bento-soft p-4 sm:p-5 md:col-span-5">
                 <p className="portal-eyebrow">Capacity</p>
-                <h3 className="mt-2 text-xl font-black text-[var(--color-text)]">{project.members?.length || 0} of {getTeamCapacity(project.maxTeamSize)} students</h3>
-                <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">A third member must be explicitly allowed by the supervisor.</p>
+                <h3 className="mt-2 text-xl font-black text-[var(--color-text)]">{project.members?.length || 0} of {Math.max(project.members?.length || 0, getEffectiveTeamCapacity(project.maxTeamSize, allowThreePersonTeamsWithoutApproval))} students</h3>
+                <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">A third member requires supervisor approval unless the administrator enables the three-person team override.</p>
+                {allowThreePersonTeamsWithoutApproval && getTeamCapacity(project.maxTeamSize) < EXPANDED_TEAM_SIZE && (
+                  <p className="mt-2 text-sm text-[var(--color-text-muted)]">The administrator currently allows three members. Approve expansion below to keep permission after the override is switched off.</p>
+                )}
                 {getTeamCapacity(project.maxTeamSize) < EXPANDED_TEAM_SIZE && (
                   <Button className="mt-4" variant="outline" disabled={isProcessingAction} onClick={management.onExpandTeam}><Users size={16} />Allow 3 members</Button>
                 )}

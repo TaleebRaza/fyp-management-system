@@ -37,6 +37,7 @@ const VivaSessionWorkspace = dynamic(() => import('../supervisor/VivaSessionWork
 });
 
 const SupervisorDashboard = ({
+  allowThreePersonTeamsWithoutApproval,
   isDarkMode = false,
   onToggleTheme,
   theme,
@@ -202,6 +203,7 @@ const SupervisorDashboard = ({
       />
 
       <SupervisorProjectDialog
+        allowThreePersonTeamsWithoutApproval={allowThreePersonTeamsWithoutApproval}
         key={`${actions.selectedProject?._id || 'closed'}-${actions.progressionRequestId}`}
         project={actions.selectedProject}
         onClose={actions.closeProject}

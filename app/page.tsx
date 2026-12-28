@@ -86,11 +86,17 @@ export default function App() {
 
   const { data: session, status } = useSession();
 
+  const handleStudentLoginChange = useCallback((studentPasswordlessLoginEnabled: boolean) => {
+    setPortalStatus((current) => current && { ...current, studentPasswordlessLoginEnabled });
+  }, []);
+
   const loadPortalStatus = useCallback(async () => {
     try {
       const response = await fetch('/api/portal-status', { cache: 'no-store' });
-      if (response.ok) setPortalStatus(await response.json());
+      if (!response.ok) throw new Error('Portal status unavailable');
+      setPortalStatus(await response.json());
     } catch (error) {
+      setPortalStatus((current) => current && { ...current, studentPasswordlessLoginEnabled: false });
       console.error('Unable to load portal status:', error);
     }
   }, []);
@@ -103,6 +109,14 @@ export default function App() {
       window.removeEventListener('focus', loadPortalStatus);
     };
   }, [loadPortalStatus]);
+
+  useEffect(() => {
+    if (status !== 'unauthenticated') return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadPortalStatus();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [status, loadPortalStatus]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -224,14 +238,22 @@ export default function App() {
           portalPaused={portalStatus?.paused}
           portalPauseReason={portalStatus?.reason}
           onPortalPauseChange={(paused, reason) => setPortalStatus((current) => ({
+            studentPasswordlessLoginEnabled: current?.studentPasswordlessLoginEnabled ?? false,
+            allowThreePersonTeamsWithoutApproval: current?.allowThreePersonTeamsWithoutApproval ?? false,
             passwordChangesPaused: current?.passwordChangesPaused ?? false,
             profileUpdatesPaused: current?.profileUpdatesPaused ?? false,
             paused,
             reason,
           }))}
+          studentPasswordlessLoginEnabled={portalStatus?.studentPasswordlessLoginEnabled}
+          onStudentLoginChange={handleStudentLoginChange}
           passwordChangesPaused={portalStatus?.passwordChangesPaused}
           onPasswordChangesPause={(passwordChangesPaused) => setPortalStatus((current) =>
             current && { ...current, passwordChangesPaused }
+          )}
+          allowThreePersonTeamsWithoutApproval={portalStatus?.allowThreePersonTeamsWithoutApproval}
+          onThreePersonTeamsChange={(allowThreePersonTeamsWithoutApproval) => setPortalStatus((current) =>
+            current && { ...current, allowThreePersonTeamsWithoutApproval }
           )}
           profileUpdatesPaused={portalStatus?.profileUpdatesPaused}
           onProfileUpdatesPause={(profileUpdatesPaused) => setPortalStatus((current) =>
@@ -255,6 +277,7 @@ export default function App() {
   if (role === 'supervisor') {
     return (
       <SupervisorDashboard
+        allowThreePersonTeamsWithoutApproval={portalStatus?.allowThreePersonTeamsWithoutApproval}
         isDarkMode={isDarkMode}
         onToggleTheme={() => setIsDarkMode((current) => !current)}
         theme={PORTAL_THEME}
@@ -272,6 +295,7 @@ export default function App() {
         onToggleTheme={() => setIsDarkMode((current) => !current)}
         session={session}
         showDialog={showDialog}
+        allowThreePersonTeamsWithoutApproval={portalStatus?.allowThreePersonTeamsWithoutApproval}
         profileUpdatesPaused={portalStatus?.profileUpdatesPaused}
         refreshPortalStatus={loadPortalStatus}
       />
@@ -320,10 +344,12 @@ export default function App() {
         showDialog={showDialog}
         portalPaused={portalStatus?.paused}
         portalPauseReason={portalStatus?.reason}
+        studentPasswordlessLoginEnabled={portalStatus?.studentPasswordlessLoginEnabled}
+        refreshPortalStatus={loadPortalStatus}
         passwordChangesPaused={portalStatus?.passwordChangesPaused}
       />
     );
-  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus]);
+  }, [status, session, isDarkMode, isRegistering, supervisorsList, showDialog, registrationPolicy, loadRegistrationPolicy, portalStatus, loadPortalStatus, handleStudentLoginChange]);
 
   if (!isClient || status === 'loading') {
     return (

@@ -33,6 +33,11 @@ export function getTeamCapacity(value: unknown): TeamCapacity {
     : DEFAULT_TEAM_SIZE;
 }
 
+// The global override never changes a project's stored supervisor approval.
+export function getEffectiveTeamCapacity(value: unknown, allowWithoutApproval: unknown): TeamCapacity {
+  return allowWithoutApproval === true ? EXPANDED_TEAM_SIZE : getTeamCapacity(value);
+}
+
 export const PROGRAM_MAP: Record<string, string> = {
   'BSCS': 'BS Computer Science',
   'BSAI': 'BS Artificial Intelligence',

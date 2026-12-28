@@ -9,6 +9,8 @@ export type PortalStatus = {
   paused: boolean;
   reason: string;
   passwordChangesPaused: boolean;
+  studentPasswordlessLoginEnabled: boolean;
+  allowThreePersonTeamsWithoutApproval: boolean;
   profileUpdatesPaused: boolean;
 };
 
@@ -41,12 +43,14 @@ export async function getPortalPause(): Promise<PortalStatus> {
   const read = (async () => {
     await connectToDatabase();
     const config = await SystemConfig.findOne({ configKey: PORTAL_CONFIG_KEY })
-      .select('portalPaused portalPauseReason passwordChangesPaused profileUpdatesPaused')
+      .select('portalPaused portalPauseReason passwordChangesPaused profileUpdatesPaused allowThreePersonTeamsWithoutApproval studentPasswordlessLoginEnabled')
       .lean();
     const value = {
+      allowThreePersonTeamsWithoutApproval: config?.allowThreePersonTeamsWithoutApproval === true,
       paused: config?.portalPaused === true,
       reason: String(config?.portalPauseReason || DEFAULT_PORTAL_PAUSE_REASON),
       passwordChangesPaused: config?.passwordChangesPaused === true,
+      studentPasswordlessLoginEnabled: config?.studentPasswordlessLoginEnabled === true,
       profileUpdatesPaused: config?.profileUpdatesPaused === true,
     };
     if (readGeneration === portalPauseCacheGeneration) {

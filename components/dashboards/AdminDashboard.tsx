@@ -25,6 +25,7 @@ import AdminOverviewSection from '../admin/AdminOverviewSection';
 import AdminHeadlineSection from '../admin/AdminHeadlineSection';
 import AdminStudentsSection from '../admin/AdminStudentsSection';
 import StudentImport from '../admin/StudentImport';
+import StudentLoginControl from '../admin/StudentLoginControl';
 import StudentMessagesPanel from '../messages/StudentMessagesPanel';
 import AdminSupervisorsSection, {
   SupervisorSlotEditorDialog,
@@ -93,6 +94,10 @@ const AdminDashboard = ({
   onPortalPauseChange,
   passwordChangesPaused,
   onPasswordChangesPause,
+  studentPasswordlessLoginEnabled,
+  onStudentLoginChange,
+  allowThreePersonTeamsWithoutApproval,
+  onThreePersonTeamsChange,
   profileUpdatesPaused,
   onProfileUpdatesPause,
 }: AdminDashboardProps) => {
@@ -157,6 +162,7 @@ const AdminDashboard = ({
 
   const updatePortalSetting = async (setting: {
     passwordChangesPaused?: boolean;
+    allowThreePersonTeamsWithoutApproval?: boolean;
     profileUpdatesPaused?: boolean;
   }) => {
     setIsUpdatingPortal(true);
@@ -170,6 +176,9 @@ const AdminDashboard = ({
       if (!response.ok) throw new Error(result.error);
       if (typeof result.passwordChangesPaused === 'boolean') {
         onPasswordChangesPause?.(result.passwordChangesPaused);
+      }
+      if (typeof result.allowThreePersonTeamsWithoutApproval === 'boolean') {
+        onThreePersonTeamsChange?.(result.allowThreePersonTeamsWithoutApproval);
       }
       if (typeof result.profileUpdatesPaused === 'boolean') {
         onProfileUpdatesPause?.(result.profileUpdatesPaused);
@@ -329,6 +338,7 @@ const AdminDashboard = ({
               students={reports.summary?.students}
               supervisors={reports.summary?.supervisors}
               portalPaused={portalPaused}
+              studentPasswordlessLoginEnabled={studentPasswordlessLoginEnabled}
               registrationPolicy={registrationPolicy}
               projects={reports.summary?.projects}
               reviewQueue={reports.summary?.reviewQueue}
@@ -411,6 +421,7 @@ const AdminDashboard = ({
           <h2 className="text-lg font-semibold">Portal status</h2>
           <p className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">{portalPaused ? 'The portal is paused for students and supervisors.' : 'The portal is open to students and supervisors.'}</p>
           {portalPaused && portalPauseReason && <p className="mt-3 rounded-xl bg-[var(--color-surface-muted)] p-3 text-sm">{portalPauseReason}</p>}
+          <StudentLoginControl onChange={onStudentLoginChange} />
           <Button className="mt-5" variant={portalPaused ? 'primary' : 'danger'} disabled={isUpdatingPortal} onClick={togglePortal}><PauseCircle size={16} />{portalPaused ? 'Reopen portal' : 'Pause portal'}</Button>
           <div className="mt-6 border-t border-[var(--color-border)] pt-5">
             <h3 className="font-semibold">Self-service password reset</h3>
@@ -448,6 +459,29 @@ const AdminDashboard = ({
             >
               {profileUpdatesPaused === undefined ? 'Checking…' : profileUpdatesPaused ? 'ON' : 'OFF'}
               <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full p-1 ${profileUpdatesPaused ? 'justify-end bg-[var(--color-primary)]' : 'justify-start bg-[var(--color-text-muted)]'}`}>
+                <span className="h-4 w-4 rounded-full bg-white" />
+              </span>
+            </button>
+          </div>
+          <div className="mt-6 flex items-start justify-between gap-4 border-t border-[var(--color-border)] pt-5">
+            <div>
+              <h3 id="three-person-label" className="font-semibold">Allow three-person teams without supervisor approval</h3>
+              <p id="three-person-description" className="mt-2 text-sm leading-6 text-[var(--color-text-muted)]">
+                When ON, students may form teams of up to three without supervisor approval. When OFF, adding a third member requires supervisor approval. Existing teams stay together.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-labelledby="three-person-label"
+              aria-describedby="three-person-description"
+              aria-checked={allowThreePersonTeamsWithoutApproval === true}
+              disabled={isUpdatingPortal || allowThreePersonTeamsWithoutApproval === undefined}
+              onClick={() => updatePortalSetting({ allowThreePersonTeamsWithoutApproval: !allowThreePersonTeamsWithoutApproval })}
+              className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-1 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
+            >
+              {allowThreePersonTeamsWithoutApproval === undefined ? 'Checking…' : allowThreePersonTeamsWithoutApproval ? 'ON' : 'OFF'}
+              <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full p-1 ${allowThreePersonTeamsWithoutApproval ? 'justify-end bg-[var(--color-primary)]' : 'justify-start bg-[var(--color-text-muted)]'}`}>
                 <span className="h-4 w-4 rounded-full bg-white" />
               </span>
             </button>

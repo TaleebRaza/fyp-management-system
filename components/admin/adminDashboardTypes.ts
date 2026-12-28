@@ -14,6 +14,10 @@ export type AdminDashboardProps = {
   onPortalPauseChange?: (paused: boolean, reason: string) => void;
   passwordChangesPaused?: boolean;
   onPasswordChangesPause?: (paused: boolean) => void;
+  studentPasswordlessLoginEnabled?: boolean;
+  onStudentLoginChange?: (enabled: boolean) => void;
+  allowThreePersonTeamsWithoutApproval?: boolean;
+  onThreePersonTeamsChange?: (enabled: boolean) => void;
   profileUpdatesPaused?: boolean;
   onProfileUpdatesPause?: (paused: boolean) => void;
 };

@@ -7,7 +7,9 @@ import connectToDatabase from '../../../../lib/mongodb';
 import User from '../../../../models/User';
 import Project from '../../../../models/Project';
 import { normalizeProjectDomainIds } from '../../../../config/projectDomains';
-import { getTeamCapacity } from '../../../../config/appSettings';
+import SystemConfig from '../../../../models/SystemConfig';
+import { PORTAL_CONFIG_KEY } from '../../../../lib/portalPause';
+import { getEffectiveTeamCapacity } from '../../../../config/appSettings';
 import { buildFineRestriction, FINE_RESTRICTION_CODE } from '../../../../lib/fineRestriction';
 import { consumeRateLimit, rateLimitResponse, refundRateLimit } from '../../../../lib/rateLimit';
 import { requireCurrentUser } from '../../../../lib/security/auth';
@@ -73,7 +75,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: GRADED_PROJECT_LOCK_MESSAGE }, { status: 403 });
       }
 
-        const teamCapacity = getTeamCapacity(targetProject.maxTeamSize);
+        // Read on each transaction attempt: cached portal status is display-only.
+        // A join already in flight may finish using its transaction snapshot.
+        const config = await SystemConfig.findOne({ configKey: PORTAL_CONFIG_KEY })
+          .select('allowThreePersonTeamsWithoutApproval').session(session).lean();
+        const teamCapacity = getEffectiveTeamCapacity(
+          targetProject.maxTeamSize, config?.allowThreePersonTeamsWithoutApproval
+        );
 
         // 2. Capacity and redundancy checks.
         if (targetProject.members.length >= teamCapacity) {

@@ -8,7 +8,10 @@ const SystemConfigSchema = new Schema({
   portalPaused: { type: Boolean, default: false },
   portalPauseReason: { type: String, trim: true, maxlength: 500, default: '' },
   passwordChangesPaused: { type: Boolean, default: false },
+  allowThreePersonTeamsWithoutApproval: { type: Boolean, default: false },
   profileUpdatesPaused: { type: Boolean, default: false },
+  studentPasswordlessLoginEnabled: { type: Boolean, default: false },
+  studentPasswordlessLoginVersion: { type: Number, default: 0, min: 0 },
   passwordWriteVersion: { type: Number },
 }, { timestamps: true });
 

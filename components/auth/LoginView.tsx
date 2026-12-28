@@ -17,20 +17,27 @@ export default function LoginView({
   portalPaused = false,
   portalPauseReason,
   passwordChangesPaused,
+  studentPasswordlessLoginEnabled = false,
+  refreshPortalStatus,
 }: {
   onRegister: () => void;
   showDialog: ShowDialog;
   portalPaused?: boolean;
   portalPauseReason?: string;
   passwordChangesPaused?: boolean;
+  studentPasswordlessLoginEnabled?: boolean;
+  refreshPortalStatus?: () => Promise<void>;
 }) {
   const [isResetMode, setIsResetMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [rollNo, setRollNo] = useState('');
   const [blockedRollNo, setBlockedRollNo] = useState('');
+  const [passwordLoginSelected, setPasswordLoginSelected] = useState(false);
+  const studentModeAvailable = studentPasswordlessLoginEnabled && !portalPaused;
+  const studentRollNoLogin = studentModeAvailable && !passwordLoginSelected;
   const cooldown = useRetryCountdown();
   const remaining = normalizeRollNo(rollNo) === blockedRollNo ? cooldown.remaining : '';
-  const canResetPassword = !portalPaused && passwordChangesPaused === false;
+  const canResetPassword = !portalPaused && !studentRollNoLogin && passwordChangesPaused === false;
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -41,10 +48,10 @@ export default function LoginView({
 
     if (isLoading || (loginRollNo === blockedRollNo && cooldown.isWaiting())) return;
 
-    if (!loginRollNo || !password) {
+    if (!loginRollNo || (!studentRollNoLogin && !password)) {
       showDialog({
         title: 'Missing information',
-        message: 'Enter your roll number and password to continue.',
+        message: studentRollNoLogin ? 'Enter your roll number to continue.' : 'Enter your roll number and password to continue.',
       });
       return;
     }
@@ -56,9 +63,16 @@ export default function LoginView({
         redirect: false,
         rollNo: loginRollNo,
         password,
+        loginMode: studentRollNoLogin ? 'student-rollno' : 'password',
       });
 
       if (result?.error) {
+        if (result.error === 'STUDENT_LOGIN_MODE_ENDED') {
+          setPasswordLoginSelected(true);
+          void refreshPortalStatus?.();
+          showDialog({ title: 'Password sign-in required', message: 'Student login without passwords has ended. Enter your password to continue.' });
+          return;
+        }
         const delay = readLoginRetryDelay(result.error);
         if (delay !== null && cooldown.start(delay)) {
           setBlockedRollNo(loginRollNo);
@@ -127,7 +141,7 @@ export default function LoginView({
                     Sign in to FYP Portal
                   </h2>
                   <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-                    {portalPaused ? 'Administrator access only' : 'Secure portal access'}
+                    {portalPaused ? 'Administrator access only' : studentRollNoLogin ? 'Student sign-in · Roll number only' : 'Secure portal access'}
                   </p>
                 </div>
               </div>
@@ -135,15 +149,28 @@ export default function LoginView({
               <p className="mt-4 text-sm leading-6 text-[var(--color-text-muted)]">
                 {portalPaused
                   ? portalPauseReason
-                  : 'Access your final year project workspace, submissions, reviews, and supervisor updates.'}
+                  : studentRollNoLogin ? 'Temporary student access is enabled. Enter your roll number; no password is needed.'
+                    : 'Access your final year project workspace, submissions, reviews, and supervisor updates.'}
               </p>
             </div>
 
             <div className="px-5 py-5 sm:px-6">
+              {studentModeAvailable && <div className="mb-5 grid grid-cols-2 gap-2" aria-label="Sign-in options">
+                <button type="button" disabled={isLoading} aria-pressed={studentRollNoLogin}
+                  onClick={() => { setPasswordLoginSelected(false); setIsResetMode(false); }}
+                  className={`min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold ${studentRollNoLogin ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-white' : 'border-[var(--color-border)]'}`}>
+                  Student
+                </button>
+                <button type="button" disabled={isLoading} aria-pressed={!studentRollNoLogin}
+                  onClick={() => { setPasswordLoginSelected(true); setIsResetMode(false); }}
+                  className={`min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold ${!studentRollNoLogin ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-white' : 'border-[var(--color-border)]'}`}>
+                  Supervisor / Admin
+                </button>
+              </div>}
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label htmlFor="login-roll-no" className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
-                    Roll No / Username
+                    {studentRollNoLogin ? 'Roll number' : 'Roll No / Username'}
                   </label>
                   <StyledInput
                     icon={User}
@@ -153,12 +180,13 @@ export default function LoginView({
                     onChange={(event) => setRollNo(event.target.value)}
                     type="text"
                     required
+                    maxLength={40}
                     placeholder="Enter your ID"
                     autoComplete="username"
                   />
                 </div>
 
-                <div>
+                {!studentRollNoLogin && <div>
                   <label htmlFor="login-password" className="mb-2 block text-sm font-semibold text-[var(--color-text)]">
                     Password
                   </label>
@@ -171,7 +199,7 @@ export default function LoginView({
                     placeholder="••••••••"
                     autoComplete="current-password"
                   />
-                </div>
+                </div>}
 
                 {canResetPassword && <div className="flex justify-end">
                   <button

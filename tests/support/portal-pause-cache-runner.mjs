@@ -51,6 +51,8 @@ export async function runPortalPauseCacheIntegration(testDatabaseUri) {
       reason: 'Open',
       passwordChangesPaused: false,
       profileUpdatesPaused: false,
+      allowThreePersonTeamsWithoutApproval: false,
+      studentPasswordlessLoginEnabled: false,
     });
     assert.equal(configReads, 1);
 
@@ -60,6 +62,8 @@ export async function runPortalPauseCacheIntegration(testDatabaseUri) {
       reason: 'Maintenance',
       passwordChangesPaused: true,
       profileUpdatesPaused: true,
+      allowThreePersonTeamsWithoutApproval: false,
+      studentPasswordlessLoginEnabled: false,
     });
     assert.equal(configReads, 2);
 
@@ -69,6 +73,8 @@ export async function runPortalPauseCacheIntegration(testDatabaseUri) {
       reason: 'Maintenance',
       passwordChangesPaused: true,
       profileUpdatesPaused: true,
+      allowThreePersonTeamsWithoutApproval: false,
+      studentPasswordlessLoginEnabled: false,
     });
     assert.equal(configReads, 3);
   } finally {

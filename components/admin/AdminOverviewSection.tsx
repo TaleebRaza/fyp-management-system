@@ -5,6 +5,7 @@ export default function AdminOverviewSection({
   students,
   supervisors,
   portalPaused,
+  studentPasswordlessLoginEnabled,
   registrationPolicy,
   projects,
   reviewQueue,
@@ -20,6 +21,7 @@ export default function AdminOverviewSection({
   students?: number;
   supervisors?: number;
   portalPaused: boolean;
+  studentPasswordlessLoginEnabled?: boolean;
   registrationPolicy?: RegistrationPolicyDto;
   projects?: number;
   reviewQueue?: number;
@@ -67,9 +69,10 @@ export default function AdminOverviewSection({
       <section>
         <h3 className="text-base font-semibold">Needs attention</h3>
         <div className="mt-3 overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+          {studentPasswordlessLoginEnabled && <button type="button" onClick={onOpenPortal} className="flex w-full items-center justify-between gap-3 border-b border-[var(--color-border)] p-4 text-left text-sm hover:bg-[var(--color-surface-muted)]"><span>Student login without passwords is ON. Turn it off when the exceptional access period ends.</span><ArrowRight size={16} /></button>}
           {portalPaused && <button type="button" onClick={onOpenPortal} className="flex w-full items-center justify-between gap-3 border-b border-[var(--color-border)] p-4 text-left text-sm hover:bg-[var(--color-surface-muted)]"><span>The portal is paused. Check the reason and reopen it when ready.</span><ArrowRight size={16} /></button>}
           {typeof reviewQueue === 'number' && reviewQueue > 0 && <button type="button" onClick={onOpenReviews} className="flex w-full items-center justify-between gap-3 border-b border-[var(--color-border)] p-4 text-left text-sm hover:bg-[var(--color-surface-muted)]"><span>{reviewQueue} project {reviewQueue === 1 ? 'submission needs' : 'submissions need'} review.</span><ArrowRight size={16} /></button>}
-          {!portalPaused && !(typeof reviewQueue === 'number' && reviewQueue > 0) && <p className="p-4 text-sm text-[var(--color-text-muted)]">{summaryLoading ? 'Checking review activity…' : summaryError ? 'Review activity is unavailable. Open Reports to retry.' : 'No items need attention from the available portal signals.'}</p>}
+          {!portalPaused && !studentPasswordlessLoginEnabled && !(typeof reviewQueue === 'number' && reviewQueue > 0) && <p className="p-4 text-sm text-[var(--color-text-muted)]">{summaryLoading ? 'Checking review activity…' : summaryError ? 'Review activity is unavailable. Open Reports to retry.' : 'No items need attention from the available portal signals.'}</p>}
         </div>
       </section>
     </div>

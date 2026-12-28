@@ -45,6 +45,8 @@ export default function StudentProjectSubmissionSection({
   canSubmit,
   file,
   onFileChange,
+  onBeforeFileSelect,
+  requirePdfReselection = false,
   isSubmitting,
   projectRatings,
   currentStage,
@@ -73,6 +75,8 @@ export default function StudentProjectSubmissionSection({
   canSubmit: boolean;
   file: File | null;
   onFileChange: (file: File | null) => void;
+  onBeforeFileSelect?: () => void;
+  requirePdfReselection?: boolean;
   isSubmitting: boolean;
   projectRatings?: ProjectRatings;
   currentStage: string;
@@ -141,7 +145,7 @@ export default function StudentProjectSubmissionSection({
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="grid gap-4 lg:grid-cols-2">
+        <form onSubmit={(event) => { if (requirePdfReselection) { event.preventDefault(); return; } onSubmit(event); }} className="grid gap-4 lg:grid-cols-2">
           <div className="lg:col-span-2">
             <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Project title</label>
             <StyledInput value={title} disabled={!canSubmit || !canEditProjectDetails} onChange={(event) => onTitleChange(event.target.value)} required placeholder="Enter project title" />
@@ -161,12 +165,13 @@ export default function StudentProjectSubmissionSection({
 
           <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-4 lg:col-span-2">
             <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Project PDF</label>
-            <input type="file" accept="application/pdf" disabled={!canSubmit} onChange={(event) => onFileChange(event.target.files?.[0] || null)} className="block w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-text)] file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--color-primary)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white disabled:cursor-not-allowed disabled:opacity-60" />
+            {requirePdfReselection && <p role="status" className="mb-2 text-sm text-[var(--color-text-muted)]">Your document selection was interrupted. Please select your PDF again before submitting.</p>}
+            <input type="file" onClick={onBeforeFileSelect} accept="application/pdf" disabled={!canSubmit} onChange={(event) => { const selected = event.target.files?.[0]; if (selected) onFileChange(selected); }} className="block w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-text)] file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--color-primary)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white disabled:cursor-not-allowed disabled:opacity-60" />
             <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">PDF only, maximum 4MB. {file ? `Selected: ${file.name}` : pdfUrl ? 'The current PDF is reused unless you select a new one.' : 'A PDF is required for first submission.'}</p>
           </div>
 
           <div className="lg:col-span-2">
-            <Button type="submit" disabled={isSubmitting || !canSubmit}>
+            <Button type="submit" disabled={isSubmitting || !canSubmit || requirePdfReselection}>
               {isSubmitting ? <Loader2 className="animate-spin" size={16} /> : <Upload size={16} />}
               {isSubmitting ? 'Submitting...' : 'Submit for review'}
             </Button>

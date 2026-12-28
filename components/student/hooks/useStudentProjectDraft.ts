@@ -20,6 +20,8 @@ import {
   MAX_STUDENT_PROJECT_FILE_BYTES,
 } from '../draft/studentProjectDraft';
 
+import { clearStudentUploadRecovery, markStudentUploadRecovery } from '../draft/studentUploadRecovery';
+
 const DRAFT_SAVE_DELAY_MS = 300;
 
 export function useStudentProjectDraft(userId: string) {
@@ -73,7 +75,7 @@ export function useStudentProjectDraft(userId: string) {
     [applyDraft, draftKey, fileDraftKey]
   );
 
-  useEffect(() => {
+  const flushProjectDraft = useCallback(() => {
     if (!draftKey || !isReady) return;
 
     const currentDraft = createStudentProjectDraft({
@@ -83,16 +85,22 @@ export function useStudentProjectDraft(userId: string) {
       legacyDomain,
       tools,
     });
-    const saveTimer = window.setTimeout(() => {
-      if (!hasStudentProjectDraftChanges(currentDraft, baseline)) {
-        clearBrowserDraft(draftKey);
-        return;
-      }
-      writeBrowserDraft(draftKey, currentDraft);
-    }, DRAFT_SAVE_DELAY_MS);
-
-    return () => window.clearTimeout(saveTimer);
+    if (!hasStudentProjectDraftChanges(currentDraft, baseline)) {
+      clearBrowserDraft(draftKey);
+      return;
+    }
+    writeBrowserDraft(draftKey, currentDraft);
   }, [baseline, desc, draftKey, isReady, legacyDomain, selectedDomains, title, tools]);
+
+  useEffect(() => {
+    const saveTimer = window.setTimeout(flushProjectDraft, DRAFT_SAVE_DELAY_MS);
+    return () => window.clearTimeout(saveTimer);
+  }, [flushProjectDraft]);
+
+  const prepareProjectFileSelection = useCallback(() => {
+    flushProjectDraft();
+    markStudentUploadRecovery(userId);
+  }, [flushProjectDraft, userId]);
 
   const handleDomainsChange = useCallback((domains: string[]) => {
     setSelectedDomains(domains);
@@ -118,10 +126,11 @@ export function useStudentProjectDraft(userId: string) {
   );
 
   const clearStoredProjectDraft = useCallback(async () => {
+    clearStudentUploadRecovery(userId);
     if (draftKey) clearBrowserDraft(draftKey);
     if (fileDraftKey) await clearBrowserFileDraft(fileDraftKey);
     setFile(null);
-  }, [draftKey, fileDraftKey]);
+  }, [draftKey, fileDraftKey, userId]);
 
   const resetProjectDraft = useCallback(async () => {
     await clearStoredProjectDraft();
@@ -143,6 +152,7 @@ export function useStudentProjectDraft(userId: string) {
     restoreProjectDraft,
     handleDomainsChange,
     handleProjectFileChange,
+    prepareProjectFileSelection,
     clearStoredProjectDraft,
     resetProjectDraft,
   };

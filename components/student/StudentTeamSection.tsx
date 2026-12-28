@@ -7,6 +7,8 @@ import type { ProjectMember, SupervisorOption } from './studentDashboardTypes';
 export default function StudentTeamSection({
   projectMembers,
   maxTeamSize,
+  supervisorApproved = false,
+  allowThreePersonTeamsWithoutApproval = false,
   canShareInviteCode,
   inviteCode,
   isUnassigned,
@@ -30,6 +32,8 @@ export default function StudentTeamSection({
 }: {
   projectMembers: ProjectMember[];
   maxTeamSize: number;
+  supervisorApproved?: boolean;
+  allowThreePersonTeamsWithoutApproval?: boolean;
   canShareInviteCode: boolean;
   inviteCode?: string;
   isUnassigned: boolean;
@@ -57,9 +61,12 @@ export default function StudentTeamSection({
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="portal-eyebrow">Team</p>
-            <h2 className="mt-1 text-lg font-black text-[var(--color-text)]">{projectMembers.length} of {maxTeamSize} members</h2>
+            <h2 className="mt-1 text-lg font-black text-[var(--color-text)]">{projectMembers.length} of {Math.max(projectMembers.length, maxTeamSize)} members</h2>
             <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">
-              {maxTeamSize === EXPANDED_TEAM_SIZE ? 'Your supervisor approved a three-member team.' : 'FYP teams normally contain up to two students.'}
+              {supervisorApproved ? 'Your supervisor approved a three-member team.'
+                : allowThreePersonTeamsWithoutApproval ? 'The administrator allows three-member teams without supervisor approval.'
+                : projectMembers.length === EXPANDED_TEAM_SIZE ? 'Your existing team stays together. Adding a third member again requires supervisor approval.'
+                : 'FYP teams normally contain up to two students. Adding a third member requires supervisor approval.'}
             </p>
           </div>
           <Users size={20} className="text-[var(--color-text-soft)]" />

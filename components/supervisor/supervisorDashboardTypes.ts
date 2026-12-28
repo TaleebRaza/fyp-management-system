@@ -10,6 +10,7 @@ export type SupervisorTheme = {
 };
 
 export type SupervisorDashboardProps = {
+  allowThreePersonTeamsWithoutApproval?: boolean;
   isDarkMode?: boolean;
   onToggleTheme?: () => void;
   theme: SupervisorTheme;

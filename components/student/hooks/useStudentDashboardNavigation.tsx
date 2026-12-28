@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   CircleDollarSign,
   Download,
@@ -13,10 +13,17 @@ import {
 } from 'lucide-react';
 import type { DashboardNavItem } from '../../ui/dashboard/DashboardShell';
 
+import { clearStudentUploadRecovery, hasStudentUploadRecovery } from '../draft/studentUploadRecovery';
+
 export type StudentTab = 'overview' | 'project' | 'fine' | 'team' | 'resources' | 'messages' | 'profile';
 
-export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpenViva: () => void) {
-  const [requestedTab, setRequestedTab] = useState<StudentTab>('overview');
+export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpenViva: () => void, userId = '') {
+  const [recoveringUpload, setRecoveringUpload] = useState(() => hasStudentUploadRecovery(userId));
+  const [requestedTab, setRequestedTab] = useState<StudentTab>(recoveringUpload ? 'project' : 'overview');
+  const setActiveTab = useCallback((tab: StudentTab) => {
+    if (tab !== 'project') { clearStudentUploadRecovery(userId); setRecoveringUpload(false); }
+    setRequestedTab(tab);
+  }, [userId]);
   const activeTab: StudentTab = requestedTab === 'fine' && !hasFineRestriction ? 'project' : requestedTab;
 
   const navItems = useMemo<DashboardNavItem[]>(
@@ -27,7 +34,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Workspace',
         icon: <LayoutDashboard size={16} />,
         active: activeTab === 'overview',
-        onClick: () => setRequestedTab('overview'),
+        onClick: () => setActiveTab('overview'),
       },
       {
         id: 'project',
@@ -35,7 +42,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Workspace',
         icon: <FileText size={16} />,
         active: activeTab === 'project',
-        onClick: () => setRequestedTab('project'),
+        onClick: () => setActiveTab('project'),
       },
       {
         id: 'team',
@@ -43,7 +50,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Workspace',
         icon: <Users size={16} />,
         active: activeTab === 'team',
-        onClick: () => setRequestedTab('team'),
+        onClick: () => setActiveTab('team'),
       },
       {
         id: 'messages',
@@ -52,7 +59,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Communication',
         icon: <MessagesSquare size={16} />,
         active: activeTab === 'messages',
-        onClick: () => setRequestedTab('messages'),
+        onClick: () => setActiveTab('messages'),
       },
       {
         id: 'resources',
@@ -60,7 +67,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Support',
         icon: <Download size={16} />,
         active: activeTab === 'resources',
-        onClick: () => setRequestedTab('resources'),
+        onClick: () => setActiveTab('resources'),
       },
       {
         id: 'profile',
@@ -68,7 +75,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         section: 'Support',
         icon: <UserRound size={16} />,
         active: activeTab === 'profile',
-        onClick: () => setRequestedTab('profile'),
+        onClick: () => setActiveTab('profile'),
       },
       ...(hasFineRestriction
         ? [{
@@ -79,7 +86,7 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
             active: activeTab === 'fine',
             badge: 'Due',
             className: 'border border-red-500/25 !bg-red-100/55 !text-red-950 dark:!bg-red-500/10 dark:!text-red-50',
-            onClick: () => setRequestedTab('fine'),
+            onClick: () => setActiveTab('fine'),
           }]
         : []),
       {
@@ -87,11 +94,12 @@ export function useStudentDashboardNavigation(hasFineRestriction: boolean, onOpe
         label: 'Viva',
         section: 'Assessment',
         icon: <ClipboardList size={16} />,
-        onClick: onOpenViva,
+        onClick: () => { clearStudentUploadRecovery(userId); onOpenViva(); },
       },
     ],
-    [activeTab, hasFineRestriction, onOpenViva]
+    [activeTab, hasFineRestriction, onOpenViva, setActiveTab, userId]
   );
 
-  return { activeTab, setActiveTab: setRequestedTab, navItems };
+  // Submission/reset clears the marker through the existing draft cleanup.
+  return { activeTab, setActiveTab, navItems, recoveringUpload: recoveringUpload && hasStudentUploadRecovery(userId) };
 }
