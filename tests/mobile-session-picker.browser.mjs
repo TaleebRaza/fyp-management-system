@@ -3,6 +3,8 @@ import { chromium } from 'playwright';
 const base = process.env.MOBILE_TEST_URL || 'http://localhost:3100';
 assert.ok(['localhost','127.0.0.1'].includes(new URL(base).hostname));
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
+// Bound delayed-route failures so a regression cannot leave a browser running forever.
+const timeout = setTimeout(() => { void browser.close(); }, 120_000);
 try {
  const page = await browser.newPage({viewport:{width:390,height:844}});
  let pending, release;
@@ -46,17 +48,27 @@ try {
   await page.waitForTimeout(200);
   assert.equal(await input.evaluate(node=>node.files[0].name),'dummy.pdf');
   console.log('PASS: same input remains connected during and after two session updates; selected PDF and text retained');
+  // A new identity must create a new dashboard instead of inheriting the previous input.
+  session.user.id='another-mobile-student';
+  const identityChange=new Promise(r=>{pending=r});
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await identityChange;release();
+  await page.waitForFunction(node=>!node.isConnected,input);
+  await page.getByRole('button',{name:'My Project',exact:true}).first().click();
+  const replacement=await page.locator('input[type=file]').elementHandle();
+  assert.ok(replacement);
+  console.log('PASS: changing identity removes the previous account file input');
   session.studentLoginStatus='unavailable';
   const unavailable=new Promise(r=>{pending=r});
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await unavailable;release();await page.waitForTimeout(200);
-  assert.equal(await input.evaluate(node=>node.isConnected),true);
+  assert.equal(await replacement.evaluate(node=>node.isConnected),true);
   session.studentLoginStatus='revoked';
   const revoked=new Promise(r=>{pending=r});
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await revoked;release();
   await page.waitForFunction(()=>!document.querySelector('input[type=file]'));
-  assert.equal(await input.evaluate(node=>node.isConnected),false);
+  assert.equal(await replacement.evaluate(node=>node.isConnected),false);
   console.log('PASS: transient policy unavailability retains input; revoked temporary access removes it');
  }
-} finally { await browser.close(); }
+} finally { clearTimeout(timeout); await browser.close(); }

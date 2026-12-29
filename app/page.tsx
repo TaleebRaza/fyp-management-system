@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSession, signOut } from "next-auth/react";
+import type { Session } from 'next-auth';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { Moon, Sun, Loader2, AlertTriangle } from 'lucide-react';
@@ -84,7 +85,12 @@ export default function App() {
     instanceId: 0,
   });
 
-  const { data: session, status } = useSession();
+  // v4's declared union omits the retained session during update() loading.
+  // Describe the actual provider value without caching or extending its lifetime.
+  const { data: session, status } = useSession() as {
+    data: Session | null;
+    status: 'loading' | 'authenticated' | 'unauthenticated';
+  };
   // NextAuth update() retains the current session while reporting "loading".
   // Keep the student's native file input mounted when returning from the picker.
   // Initial loading has no session; revoked temporary sessions are removed by the guard.

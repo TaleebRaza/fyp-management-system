@@ -1,4 +1,4 @@
-﻿# Mobile file-selection failure: second investigation and targeted fix plan
+# Mobile file-selection failure: second investigation and targeted fix plan
 
 Status: plan only. No implementation in this turn. User confirms the affected browser is Chrome; OS, login method and exact interruption timing remain unknown.
 
@@ -72,3 +72,12 @@ Phone process eviction cannot be prevented by retaining React nodes, and files n
 Do not mark the original issue resolved solely because unit tests, viewport emulation or screen recovery pass. Report separately: application-remount regression fixed, physical Chrome picker verified or unavailable, and real PDF submission verified or unavailable. If physical reproduction cannot be obtained, present the uncertainty rather than another guaranteed fix claim.
 
 Rollback should revert only the focused rendering change and its tests; it must not require data changes or infrastructure rollback.
+
+
+## Final implementation result
+
+The application bug was reproduced in local Chrome: visibility-triggered NextAuth update detached the native file input while awaiting the selected PDF. Student rendering now retains the existing dashboard/input during background session loading with the current session. Initial loading and existing revocation checks remain intact. The NextAuth v4 runtime retains session data during update even though its declared type union omits that state; the page now explicitly types that runtime value without introducing a session cache.
+
+Verified: production build including TypeScript passed; existing suite 351 passed, 14 skipped; lint has one pre-existing warning. Production-browser regression checks passed for two session updates, selected file/text retention, account-change input removal, temporary policy unavailability and revoked access removal.
+
+Physical-phone native picker testing remains unavailable. The real local storage-transfer test encountered a test-origin mismatch: the local bucket allows localhost:3100 while the temporary server used localhost:3101. No storage CORS or Vercel configuration was changed. A complete real PDF transfer was not verified in that test. Further testing stopped at the user's request. No push or deployment performed.
