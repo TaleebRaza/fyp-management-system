@@ -1948,24 +1948,23 @@ export async function getConfirmedVivaSchedulesForStudent(
   projectQuery?: Promise<{ _id: unknown } | null>
 ): Promise<VivaStudentSessionDto[]> {
   if (!mongoose.Types.ObjectId.isValid(studentId)) return [];
-  const snapshotSessions = await VivaSession.find({
-    'projectSnapshot.members.userId': studentId,
+  const project = await (projectQuery ?? Project.findOne({ members: studentId }).select('_id').lean<{ _id: unknown } | null>());
+  // Live bookings follow current membership. Historical attempts belong to their original students.
+  const candidates = await VivaSession.find({
     scheduledAt: { $type: 'date' },
+    $or: [
+      ...(project ? [{ projectId: project._id, $or: [
+        { cancelledAt: null, completedAt: null },
+        { 'projectSnapshot.members.0': { $exists: false } },
+      ] }] : []),
+      { 'projectSnapshot.members.userId': studentId, $or: [
+        { cancelledAt: { $type: 'date' } }, { completedAt: { $type: 'date' } },
+      ] },
+    ],
   })
     .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt cancelledAt cancellationReason locationLabel version roundSnapshot.name panelSnapshot.panelId panelSnapshot.panelAdmin panelSnapshot.examiners')
-    .sort({ scheduledAt: 1, _id: 1 })
-    .lean<VivaSessionRecord[]>();
-  const snapshotSchedules = snapshotSessions.map(toSnapshotStudentSession);
-  if (snapshotSchedules.length > 0 && snapshotSchedules.every(Boolean)) {
-    return snapshotSchedules.filter((schedule): schedule is VivaStudentSessionDto => Boolean(schedule));
-  }
-
-  const project = await (projectQuery ?? Project.findOne({ members: studentId }).select('_id').lean<{ _id: unknown } | null>());
-  if (!project) return [];
-  const candidates = await VivaSession.find({ projectId: project._id, scheduledAt: { $type: 'date' } })
-    .select('_id roundId panelId projectId scheduledAt vivaEndsAt startedAt completedAt cancelledAt cancellationReason locationLabel version')
     .sort({ scheduledAt: 1, _id: 1 }).lean<VivaSessionRecord[]>();
-  if (candidates.length === 0) return [];
+  if (!candidates.length) return [];
   const rounds = await VivaRound.find({
     _id: { $in: candidates.map((session) => session.roundId) },
     confirmedAt: { $type: 'date' },
@@ -1973,7 +1972,10 @@ export async function getConfirmedVivaSchedulesForStudent(
   const names = new Map(rounds.map((round) => [String(round._id), typeof round.name === 'string' ? round.name : 'Viva round']));
   const sessions = candidates.filter((session) => names.has(String(session.roundId)));
   if (sessions.length === 0) return [];
-  const panels = await VivaPanel.find({ _id: { $in: sessions.map((session) => session.panelId) } })
+  const snapshots = sessions.map(toSnapshotStudentSession);
+  const missing = sessions.filter((_, index) => !snapshots[index]);
+  if (!missing.length) return snapshots.filter((item): item is VivaStudentSessionDto => item !== null);
+  const panels = await VivaPanel.find({ _id: { $in: missing.map((session) => session.panelId) } })
     .select('_id examinerIds panelAdminId')
     .lean<VivaPanelRecord[]>();
   const panelsById = new Map(panels.map((panel) => [String(panel._id), panel]));
@@ -1993,7 +1995,8 @@ export async function getConfirmedVivaSchedulesForStudent(
     }
   }
 
-  return sessions.flatMap((session) => {
+  return sessions.flatMap((session, index) => {
+    if (snapshots[index]) return [snapshots[index]];
     const schedule = toScheduleDto(session);
     const panel = panelsById.get(String(session.panelId));
     const panelAdminId = panel ? String(panel.panelAdminId || '') : '';

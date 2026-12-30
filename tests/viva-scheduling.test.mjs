@@ -11,8 +11,37 @@ const {
   parseVivaScheduleInput,
   parseVivaScheduleUpdateInput,
   parseVivaPanelSwapInput,
+  getConfirmedVivaSchedulesForStudent,
   reconcileMissingVivaProjects,
 } = await importTypeScriptModuleWithDependencies('lib/vivaScheduling.ts');
+
+test('a cancelled snapshot cannot hide a confirmed replacement or reveal a draft', async (t) => {
+  const { VivaSession, VivaRound, VivaPanel, User } = mongoose.models;
+  const student = String(new mongoose.Types.ObjectId());
+  const project = new mongoose.Types.ObjectId();
+  const host = String(new mongoose.Types.ObjectId());
+  const query = (rows) => ({ select() { return this; }, sort() { return this; }, lean: async () => rows });
+  const slot = { projectId: project, panelId: 'panel', roundId: 'confirmed', version: 1,
+    scheduledAt: new Date(), vivaEndsAt: new Date(Date.now() + 60000) };
+  t.mock.method(VivaSession, 'find', (filter) => {
+    assert.equal(filter.$or[0].projectId, project);
+    assert.equal(filter.$or[1]['projectSnapshot.members.userId'], student);
+    return query([
+      { ...slot, _id: 'old', cancelledAt: new Date(), roundSnapshot: { name: 'Original' },
+        panelSnapshot: { panelId: 'panel', panelAdmin: { userId: host, name: 'Host', rollNo: 'T1' }, examiners: [] } },
+      { ...slot, _id: 'replacement' },
+      { ...slot, _id: 'hidden', roundId: 'draft' },
+    ]);
+  });
+  t.mock.method(VivaRound, 'find', (filter) => {
+    assert.deepEqual(filter.confirmedAt, { $type: 'date' });
+    return query([{ _id: 'confirmed', name: 'Current' }]);
+  });
+  t.mock.method(VivaPanel, 'find', () => query([{ _id: 'panel', panelAdminId: host, examinerIds: [] }]));
+  t.mock.method(User, 'find', () => query([{ _id: host, name: 'Host', rollNo: 'T1' }]));
+  const rows = await getConfirmedVivaSchedulesForStudent(student, Promise.resolve({ _id: project }));
+  assert.deepEqual(rows.map(row => [row.id, row.roundName]), [['old', 'Original'], ['replacement', 'Current']]);
+});
 
 test('reconciles a missing future team and keeps the panel in order around conflicts', async (t) => {
   for (const blocked of [false, true]) {

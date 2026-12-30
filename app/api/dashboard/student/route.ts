@@ -1,3 +1,4 @@
+import { getConfirmedVivaSchedulesForStudent } from '../../../../lib/vivaScheduling';
 import { invalidatePublicContent, PUBLIC_SUPERVISORS_TAG } from '../../../../lib/publicContentCache';
 import { isProjectGraded, GRADED_PROJECT_LOCK_MESSAGE } from '../../../../lib/gradedProject';
 import { NextRequest, NextResponse } from 'next/server';
@@ -99,6 +100,11 @@ export async function GET(req: NextRequest) {
 
     const profile = readStudentProfile(currentUser);
     const incompleteProfile = !profile.name || !profile.program || !profile.batch;
+    if (!incompleteProfile && req.nextUrl.searchParams.get('scope') === 'viva') {
+      return NextResponse.json({ vivaSessions: await getConfirmedVivaSchedulesForStudent(currentUser.id) }, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    }
     const data = incompleteProfile
       ? { incompleteProfile: profile }
       : finesOnly ? await readStudentFines(currentUser) : await getStudentDashboard(currentUser);
