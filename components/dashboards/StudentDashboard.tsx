@@ -358,6 +358,7 @@ const StudentDashboard = ({
           <StudentProjectSubmissionSection
             pdfUrl={pdfUrl}
             pdfHref={getSecureMediaUrl(pdfUrl)}
+            vivaGraded={project?.vivaGraded}
             isFineRestricted={isFineRestricted}
             teamFineMessage={teamFineMessage}
             isOwnFineRestricted={isOwnFineRestricted}
@@ -382,7 +383,7 @@ const StudentDashboard = ({
             requirePdfReselection={recoveringUpload && !file}
             onBeforeFileSelect={prepareProjectFileSelection}
             onFileChange={(nextFile) => void handleProjectFileChange(nextFile)}
-            isSubmitting={isSubmitting}
+            isSubmitting={isProjectSubmitting}
             projectRatings={project?.ratings}
             currentStage={currentStage}
           />

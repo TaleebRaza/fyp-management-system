@@ -1,6 +1,7 @@
 import type { FormEventHandler } from 'react';
-import { CheckCircle, CircleDollarSign, ExternalLink, FileText, Loader2, Lock, Upload, Wrench } from 'lucide-react';
+import { Check, ChevronDown, CircleDollarSign, ExternalLink, FileText, Layers, Loader2, Lock, Star, Upload, Wrench } from 'lucide-react';
 import { Button, StyledInput, TextArea } from '../ui';
+import { PROJECT_STAGES, getProjectStageIndex } from '../ui/Timeline';
 import { ProjectRatingsDisplay } from '../project-ratings/ProjectRatingsDisplay';
 import type { ProjectRatings } from '../../config/projectRatings';
 import ProjectDomainSelector from './ProjectDomainSelector';
@@ -23,6 +24,7 @@ const getRatingAverage = (ratings?: ProjectRatings) => {
 export default function StudentProjectSubmissionSection({
   pdfUrl,
   pdfHref,
+  vivaGraded,
   isFineRestricted,
   teamFineMessage,
   isOwnFineRestricted,
@@ -53,6 +55,7 @@ export default function StudentProjectSubmissionSection({
 }: {
   pdfUrl?: string;
   pdfHref: string;
+  vivaGraded?: boolean;
   isFineRestricted: boolean;
   teamFineMessage: string;
   isOwnFineRestricted: boolean;
@@ -81,7 +84,11 @@ export default function StudentProjectSubmissionSection({
   projectRatings?: ProjectRatings;
   currentStage: string;
 }) {
+  const currentIndex = getProjectStageIndex(currentStage);
+  const stage = PROJECT_STAGES[currentIndex];
   const rating = getRatingAverage(projectRatings);
+  const submitted = projectSubmissionPendingReview || projectSubmissionComplete || Boolean(vivaGraded && pdfUrl && !file);
+  const uploadDisabled = isSubmitting || !canSubmit || requirePdfReselection || submitted;
   const stateMessage = !projectSubmissionsOpen
     ? PROJECT_SUBMISSIONS_CLOSED_MESSAGE
     : isFineRestricted
@@ -92,92 +99,137 @@ export default function StudentProjectSubmissionSection({
           ? PROJECT_SUBMISSION_PENDING_REVIEW_MESSAGE
           : !hasAssignedSupervisor
             ? 'Assign a supervisor before submitting your project.'
-            : 'Your project workspace is ready for the next submission.';
+            : null;
+
+  const editor = (
+    <form
+      onSubmit={(event) => {
+        if (uploadDisabled) return event.preventDefault();
+        onSubmit(event);
+      }}
+      className="space-y-4 p-4 sm:p-6"
+    >
+      {canEditProjectDetails && (canSubmit || projectSubmissionPendingReview) ? (
+        <fieldset disabled={!canSubmit || isSubmitting} className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="project-title" className="mb-2 block text-sm font-semibold">Project title</label>
+            <StyledInput id="project-title" value={title} onChange={(event) => onTitleChange(event.target.value)} required placeholder="Enter project title" />
+          </div>
+          <div>
+            <label htmlFor="project-tools" className="mb-2 block text-sm font-semibold">Tools and technologies</label>
+            <StyledInput id="project-tools" icon={Wrench} value={tools} onChange={(event) => onToolsChange(event.target.value)} required placeholder="e.g. React, Python, TensorFlow" />
+          </div>
+          <ProjectDomainSelector selectedDomains={selectedDomains} legacyDomain={legacyDomain} disabled={!canSubmit || isSubmitting} onChange={onDomainsChange} />
+          <div>
+            <label htmlFor="project-description" className="mb-2 block text-sm font-semibold">Description</label>
+            <TextArea id="project-description" value={description} onChange={(event) => onDescriptionChange(event.target.value)} required placeholder="Describe the scope, goals, and expected outcome..." />
+          </div>
+        </fieldset>
+      ) : title && <h2 className="font-semibold [overflow-wrap:anywhere]">{title}</h2>}
+
+      {requirePdfReselection && canSubmit && <p role="status" className="text-sm text-[var(--color-warning)]">Your document selection was interrupted. Please select your PDF again before submitting.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0 flex-1 basis-60 space-y-2">
+          {stateMessage && <p role="status" className="text-sm leading-6 text-[var(--color-text-muted)]">{stateMessage}</p>}
+          {isFineRestricted && isOwnFineRestricted && <Button variant="outline" className="mr-4" onClick={onOpenFine}><CircleDollarSign size={15} />Fine details</Button>}
+          {canSubmit && (
+            <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface-muted)] px-4 py-3 hover:border-[var(--color-accent)] focus-within:ring-2 focus-within:ring-[var(--color-accent)]">
+              <FileText size={20} className="shrink-0 text-[var(--color-text-muted)]" />
+              <input
+                type="file"
+                aria-label={`Choose ${stage.label} PDF`}
+                className="sr-only"
+                accept="application/pdf"
+                disabled={isSubmitting}
+                onClick={onBeforeFileSelect}
+                onChange={(event) => {
+                  const selected = event.target.files?.[0];
+                  if (selected) onFileChange(selected);
+                }}
+              />
+              <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
+                {file ? `Selected: ${file.name}` : 'Choose PDF'}
+                <span className="mt-0.5 block text-xs font-normal text-[var(--color-text-muted)]">
+                  {file ? 'Select to replace' : pdfUrl && (canEditProjectDetails || vivaGraded) ? 'Optional replacement' : 'Required'} · Max 4 MB
+                </span>
+              </span>
+            </label>
+          )}
+          {pdfUrl && <a href={pdfHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-medium underline underline-offset-4"><ExternalLink size={15} />View current PDF</a>}
+        </div>
+        {(canSubmit || submitted) && (
+          <button
+            type="submit"
+            disabled={uploadDisabled}
+            aria-busy={isSubmitting}
+            className={`mx-auto inline-flex h-11 w-44 items-center justify-center gap-2 rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] motion-safe:transition-[clip-path,background-color] motion-safe:duration-200 sm:mx-0 ${
+              isSubmitting ? '[clip-path:inset(0_calc(50%_-_1.375rem)_round_2rem)] motion-reduce:[clip-path:none]' : '[clip-path:inset(0_0_round_2rem)]'
+            } ${submitted ? 'bg-[var(--color-success)] text-[var(--color-success-contrast)]' : 'bg-[var(--color-primary)] text-white enabled:hover:bg-[var(--color-primary-hover)]'}`}
+          >
+            {isSubmitting ? <><Loader2 size={20} className="motion-safe:animate-spin" /><span className="motion-safe:sr-only">Uploading…</span></>
+              : submitted ? <><Check size={18} />Submitted</>
+              : <><Upload size={17} />Upload PDF</>}
+          </button>
+        )}
+      </div>
+    </form>
+  );
 
   return (
-    <div className="portal-bento">
-      <section className="portal-bento-tile portal-bento-soft p-5 md:col-span-5">
-        <p className="portal-eyebrow">Current submission</p>
-        <div className="mt-3 flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--color-surface)] text-[var(--color-primary)]"><FileText size={18} /></span>
-          <div className="min-w-0">
-            <h2 className="line-clamp-2 text-lg font-black text-[var(--color-text)]">{title || 'Project not started'}</h2>
-            <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">{stateMessage}</p>
-          </div>
+    <div className="mx-auto max-w-5xl space-y-4">
+      <details className="group">
+        <summary className="grid cursor-pointer list-none gap-3 rounded-3xl sm:grid-cols-2 [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-3 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-3">
+            <Layers size={20} className="text-[var(--color-text-muted)]" />
+            <span className="font-semibold">
+              <span className="portal-eyebrow block">Current stage</span>
+              {stage.label}
+            </span>
+          </span>
+          <span className="flex items-center gap-3 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-3 hover:border-[var(--color-accent)]">
+            <Star size={20} className="shrink-0 text-[var(--color-accent-ink)]" />
+            <span className="flex-1 font-semibold">
+              <span className="portal-eyebrow block">Latest rating</span>
+              {rating ? `${rating.round} · ${rating.average} / 10` : 'Not rated yet'}
+            </span>
+            <ChevronDown size={18} className="group-open:rotate-180" />
+          </span>
+        </summary>
+        <div className="mt-3">
+          {currentIndex === 0 ? <p className="px-5 text-sm text-[var(--color-text-muted)]">Your first rating will appear after proposal approval.</p>
+            : <ProjectRatingsDisplay ratings={projectRatings} stage={currentStage} />}
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {pdfUrl && <a href={pdfHref} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface)]"><ExternalLink size={15} />View current PDF</a>}
-          {isFineRestricted && isOwnFineRestricted && <Button type="button" variant="outline" onClick={onOpenFine}><CircleDollarSign size={15} />Fine details</Button>}
-        </div>
-      </section>
+      </details>
 
-      <section className="portal-bento-tile portal-bento-soft p-5 md:col-span-7">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="portal-eyebrow">Latest rating</p>
-            {rating ? <p className="mt-1 text-lg font-black text-[var(--color-text)]">{rating.round} · {rating.average} / 10</p> : <p className="mt-1 text-sm font-extrabold text-[var(--color-text)]">No rating recorded yet</p>}
-          </div>
-          <CheckCircle size={20} className={rating ? 'text-[var(--color-success)]' : 'text-[var(--color-text-soft)]'} />
-        </div>
-        {projectRatings && (
-          <details className="portal-disclosure mt-4">
-            <summary>View rating breakdown</summary>
-            <div>
-              <ProjectRatingsDisplay ratings={projectRatings} stage={currentStage} />
+      {PROJECT_STAGES.map(({ id, label }, index) => {
+        const done = index < currentIndex || projectSubmissionComplete;
+        const name = id === 'THESIS_DRAFT' ? 'Thesis' : label;
+        if (index !== currentIndex) {
+          return (
+            <div key={id} className="flex items-center gap-3 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:px-5">
+              <span className={`grid size-9 shrink-0 place-items-center rounded-full text-sm font-semibold ${done ? 'bg-[var(--color-success-soft)] text-[var(--color-success)]' : 'bg-[var(--color-bg-soft)] text-[var(--color-text-muted)]'}`}>
+                {done ? <Check size={18} /> : index + 1}
+              </span>
+              <span className="flex-1 font-semibold">{name}</span>
+              <span className="flex items-center gap-2 text-xs font-medium text-[var(--color-text-muted)]">
+                {done ? 'Approved' : <><Lock size={14} />Locked</>}
+              </span>
             </div>
+          );
+        }
+
+        return (
+          <details key={id} open aria-current="step" className="group rounded-[2rem] border border-[var(--color-accent)] bg-[var(--color-surface)]">
+            <summary className="flex cursor-pointer list-none items-center gap-3 rounded-[2rem] bg-[var(--color-accent-soft)] px-4 py-3 group-open:rounded-b-none sm:px-5 [&::-webkit-details-marker]:hidden">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--color-accent)] text-sm font-bold text-black">{index + 1}</span>
+              <span className="flex-1 font-semibold">{name}</span>
+              <span className="text-xs font-semibold text-[var(--color-accent-ink)]">{done ? 'Approved' : projectSubmissionPendingReview ? 'In review' : 'Current'}</span>
+              <ChevronDown size={18} className="group-open:rotate-180" />
+            </summary>
+            {editor}
           </details>
-        )}
-      </section>
-
-      <section className="portal-bento-tile p-5 md:col-span-12">
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <p className="portal-eyebrow">Submission editor</p>
-            <h2 className="mt-1 text-lg font-black text-[var(--color-text)]">Prepare the next document</h2>
-            <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Edit only what is relevant for the current stage, then submit one PDF for supervisor review.</p>
-          </div>
-          {!canEditProjectDetails && <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-bg-soft)] text-[var(--color-text-muted)]"><Lock size={16} /></span>}
-        </div>
-
-        {!canEditProjectDetails && (
-          <div className="mb-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
-            Project title, domains, tools, and description are locked. You can upload a new project document.
-          </div>
-        )}
-
-        <form onSubmit={(event) => { if (requirePdfReselection) { event.preventDefault(); return; } onSubmit(event); }} className="grid gap-4 lg:grid-cols-2">
-          <div className="lg:col-span-2">
-            <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Project title</label>
-            <StyledInput value={title} disabled={!canSubmit || !canEditProjectDetails} onChange={(event) => onTitleChange(event.target.value)} required placeholder="Enter project title" />
-          </div>
-
-          <ProjectDomainSelector selectedDomains={selectedDomains} legacyDomain={legacyDomain} disabled={!canSubmit || !canEditProjectDetails} onChange={onDomainsChange} />
-
-          <div>
-            <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Tools and technologies</label>
-            <StyledInput icon={Wrench} value={tools} disabled={!canSubmit || !canEditProjectDetails} onChange={(event) => onToolsChange(event.target.value)} required placeholder="e.g. React, Python, TensorFlow" />
-          </div>
-
-          <div className="lg:col-span-2">
-            <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Description</label>
-            <TextArea value={description} disabled={!canSubmit || !canEditProjectDetails} onChange={(event) => onDescriptionChange(event.target.value)} required placeholder="Describe the scope, goals, and expected outcome..." />
-          </div>
-
-          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-4 lg:col-span-2">
-            <label className="mb-2 block text-xs font-extrabold text-[var(--color-text)]">Project PDF</label>
-            {requirePdfReselection && <p role="status" className="mb-2 text-sm text-[var(--color-text-muted)]">Your document selection was interrupted. Please select your PDF again before submitting.</p>}
-            <input type="file" onClick={onBeforeFileSelect} accept="application/pdf" disabled={!canSubmit} onChange={(event) => { const selected = event.target.files?.[0]; if (selected) onFileChange(selected); }} className="block w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-text)] file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--color-primary)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white disabled:cursor-not-allowed disabled:opacity-60" />
-            <p className="mt-2 text-xs leading-5 text-[var(--color-text-muted)]">PDF only, maximum 4MB. {file ? `Selected: ${file.name}` : pdfUrl ? 'The current PDF is reused unless you select a new one.' : 'A PDF is required for first submission.'}</p>
-          </div>
-
-          <div className="lg:col-span-2">
-            <Button type="submit" disabled={isSubmitting || !canSubmit || requirePdfReselection}>
-              {isSubmitting ? <Loader2 className="animate-spin" size={16} /> : <Upload size={16} />}
-              {isSubmitting ? 'Submitting...' : 'Submit for review'}
-            </Button>
-          </div>
-        </form>
-      </section>
+        );
+      })}
     </div>
   );
 }

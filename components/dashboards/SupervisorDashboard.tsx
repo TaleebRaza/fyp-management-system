@@ -146,7 +146,6 @@ const SupervisorDashboard = ({
         mobilePrimaryIds={['overview', 'projects', 'messages']}
         isDarkMode={isDarkMode}
         onToggleTheme={onToggleTheme}
-        showHomeSignOut={activeTab === 'overview'}
         user={{ name: supervisorName }}
         onSignOut={() => void signOut({ redirect: false })}
       >

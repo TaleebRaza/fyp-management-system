@@ -44,8 +44,10 @@ test('post-proposal submissions keep project details locked and require a new PD
   assert.match(route, /\.\.\.\(canEditProjectDetails\s*\? \{[\s\S]*title,[\s\S]*description,[\s\S]*domains: selectedDomainIds,[\s\S]*tools,/);
   assert.match(route, /!canEditProjectDetails && oldPdfKey === uploadedObject\.key/);
   assert.match(dashboard, /useStudentDashboardNavigation\(Boolean\(fineRestriction\)/);
-  assert.match(submissionSection, /disabled=\{!canSubmit \|\| !canEditProjectDetails\}/);
-  assert.match(submissionSection, /type="file"[\s\S]*disabled=\{!canSubmit\}/);
+  assert.match(submissionSection, /canEditProjectDetails && [^\n]+\? \(\s*<fieldset disabled=\{!canSubmit \|\| isSubmitting\}/);
+  assert.match(submissionSection, /canSubmit && \([\s\S]*type="file"[\s\S]*disabled=\{isSubmitting\}/);
+  assert.match(submissionSection, /aria-current="step"[\s\S]*\{editor\}/);
+  assert.match(submissionSection, /<button\s+type="submit"\s+disabled=\{uploadDisabled\}/);
 });
 
 test('the independent reset control gates the button and transaction before project changes', async () => {

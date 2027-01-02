@@ -33,7 +33,6 @@ export type DashboardShellProps = {
   user?: DashboardUser;
   onSignOut?: () => void;
   onOpenProfile?: () => void;
-  showHomeSignOut?: boolean;
   isDarkMode?: boolean;
   onToggleTheme?: () => void;
   mobilePrimaryIds?: string[];
@@ -50,7 +49,6 @@ export const DashboardShell = ({
   user,
   onSignOut,
   onOpenProfile,
-  showHomeSignOut = false,
   isDarkMode,
   onToggleTheme,
   mobilePrimaryIds = ["overview"],
@@ -134,26 +132,22 @@ export const DashboardShell = ({
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {onToggleTheme && <button type="button" onClick={onToggleTheme} className="grid h-10 w-10 place-items-center rounded-xl text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)]" aria-label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}>{isDarkMode ? <Sun size={18} /> : <Moon size={18} />}</button>}
-              {user && (onOpenProfile ? <>
+              {user && <>
                 <button type="button" popoverTarget={profileMenuId} aria-label="Open profile options" className="flex min-h-10 items-center gap-2 rounded-xl px-1.5 hover:bg-[var(--color-surface-muted)]">
                   <AvatarBadge name={user.name} initials={user.initials} className="h-8 w-8 rounded-full text-xs" />
                   <span className="hidden max-w-28 truncate text-xs font-medium sm:block">{user.name}</span>
                 </button>
                 <div id={profileMenuId} popover="auto" className="fixed left-auto right-4 top-16 m-0 w-52 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-[var(--color-text)] shadow-[var(--shadow-dialog)]" aria-label="Profile options">
-                  <button type="button" popoverTarget={profileMenuId} popoverTargetAction="hide" onClick={onOpenProfile} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-[var(--color-surface-muted)]"><UserRound size={16} />Update profile</button>
+                  {onOpenProfile && <button type="button" popoverTarget={profileMenuId} popoverTargetAction="hide" onClick={onOpenProfile} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-[var(--color-surface-muted)]"><UserRound size={16} />Update profile</button>}
                   {onSignOut && <button type="button" popoverTarget={profileMenuId} popoverTargetAction="hide" onClick={onSignOut} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-sm text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"><LogOut size={16} />Log out</button>}
                 </div>
-              </> : <div className="flex min-h-10 items-center gap-2 px-1.5">
-                  <AvatarBadge name={user.name} initials={user.initials} className="h-8 w-8 rounded-lg text-xs" />
-                  <span className="hidden max-w-28 truncate text-xs font-medium sm:block">{user.name}</span>
-              </div>)}
+              </>}
             </div>
           </div>
         </header>
         <main className="portal-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-7">
           <div className="mx-auto w-full max-w-[1500px]">
             {children}
-            {showHomeSignOut && onSignOut && <div className="mt-8 flex justify-end"><button type="button" onClick={onSignOut} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[var(--color-danger)] px-4 py-2 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"><LogOut size={16} />Log out</button></div>}
           </div>
         </main>
       </div>

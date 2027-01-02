@@ -1,13 +1,13 @@
 import { CheckCircle } from 'lucide-react';
 import { DashboardPanel, SectionHeader } from '.';
 
-const PROJECT_STAGES = [
+export const PROJECT_STAGES = [
   { id: 'PROPOSAL', label: 'Proposal' },
   { id: 'THESIS_DRAFT', label: 'Thesis Draft' },
   { id: 'FINAL_DELIVERABLES', label: 'Final Deliverables' },
 ];
 
-const getProjectStageIndex = (stage?: string) =>
+export const getProjectStageIndex = (stage?: string) =>
   Math.max(
     PROJECT_STAGES.findIndex((item) => item.id === stage),
     0

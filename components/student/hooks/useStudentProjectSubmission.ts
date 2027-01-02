@@ -122,7 +122,7 @@ export function useStudentProjectSubmission({
         const upload = file
           ? await uploadStudentPdf(file)
           : { url: existingPdfUrl, fileSize: 0 };
-        const response = await submitStudentProject({
+        await submitStudentProject({
           id: userId,
           title: title.trim(),
           desc: description.trim(),
@@ -130,12 +130,6 @@ export function useStudentProjectSubmission({
           tools: tools.trim(),
           pdfUrl: upload.url,
           fileSize: upload.fileSize,
-        });
-        showDialog({
-          title: 'Project submitted',
-          message:
-            response.message ||
-            'Your project has been submitted for supervisor review.',
         });
         await refreshAfterSave(async () => {
           await clearStoredProjectDraft();

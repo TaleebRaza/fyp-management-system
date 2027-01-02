@@ -327,7 +327,6 @@ const AdminDashboard = ({
         mobilePrimaryIds={['overview', 'students', 'reviews']}
         isDarkMode={isDarkMode}
         onToggleTheme={onToggleTheme}
-        showHomeSignOut={activeTab === 'overview'}
         user={{
           name: session?.user?.name || 'Administrator',
         }}
